@@ -24,12 +24,16 @@ panel. **It never presses Submit, Continue or Finish.** You review and submit.
   choices), then matches it to the on-page option buttons.
 - **DOM fallback** — if the API is unavailable, the overlay is detected
   structurally (a prompt + 2–8 clickable choices) instead of by hashed CSS class.
+  When Edpuzzle renders the current question card with CSS-module class names,
+  the extension locates it by the question text and outlines the matching
+  choice elements by their text.
 - **Never submits** — only outlines the suggested option and prints the answer in
   the panel. Optional click-the-choice is off by default and still never presses
   Submit/Continue/Finish.
-- **Playback speed** — 0.25×–16× slider + presets, re-applied if the player
-  resets it. Works for Edpuzzle-hosted video and for YouTube-embedded video
-  (through a small helper content script inside the embed).
+- **Playback speed** — 0.25×–16× slider + presets. A MAIN-world hook in every
+  frame (including the `youtubeeducation.com` embed Edpuzzle uses) overrides
+  `playbackRate` so the player cannot reset it, and the chosen speed is stored so
+  it survives reloads.
 - **Any model** — OpenAI-compatible `/chat/completions` (OpenAI, OpenRouter,
   Ollama, LM Studio, vLLM, …) or Anthropic `/v1/messages` (Claude).
 - **Key stays out of the page** — the API key lives in `browser.storage.local` and
@@ -178,9 +182,9 @@ Full details: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ```bash
 npm install
-npm test            # 18 tests: unit, DOM integration, HTTP transport
+npm test            # 23 tests: unit, DOM integration, speed hook, HTTP transport
 npm run lint:addon  # web-ext lint (0 errors/warnings)
-npm run build       # dist/edpuzzle_ai-1.0.0.zip
+npm run build       # dist/edpuzzle_ai-1.0.3.zip
 npm run check       # syntax + manifest wiring + secret scan
 ```
 

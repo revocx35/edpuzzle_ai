@@ -327,12 +327,104 @@
     }
   }
 
+  /**
+   * Find the element that represents each option text, by text rather than by
+   * class name (Edpuzzle's question card is built from hashed CSS modules).
+   */
+  function matchOptionElements(container, optionTexts) {
+    if (!container || !Array.isArray(optionTexts)) return [];
+    const nodes = Array.from(container.querySelectorAll(
+      'button,[role="button"],[role="radio"],[role="checkbox"],label,li,div,span,p,a'
+    ));
+    const used = new Set();
+    return optionTexts.map(function (text) {
+      const want = EPAI.key(text);
+      if (!want) return null;
+      let best = null;
+      let bestScore = 0;
+      for (const el of nodes) {
+        if (used.has(el)) continue;
+        if (el.closest && el.closest("#epai-root")) continue;
+        const raw = el.textContent || "";
+        if (!raw || raw.length > 240) continue;
+        const k = EPAI.key(raw);
+        if (!k) continue;
+        let score = 0;
+        if (k === want) score = 1;
+        else if (k.length > 3 && want.length > 3 && (k.indexOf(want) >= 0 || want.indexOf(k) >= 0)) {
+          const ratio = Math.min(k.length, want.length) / Math.max(k.length, want.length);
+          if (ratio >= 0.6) score = 0.8;
+        }
+        if (!score) score = EPAI.similarity(text, raw);
+        if (score < 0.72) continue;
+        const r = el.getBoundingClientRect();
+        if (!r || r.width < 20 || r.height < 12) continue;
+        let clickable = el.closest('button,[role="button"],[role="radio"],[role="checkbox"],label,a');
+        if (clickable) {
+          const ck = EPAI.key(clickable.textContent || "");
+          if (ck.length > want.length * 2 + 12) clickable = null;
+        }
+        const target = clickable || el;
+        const adj = score + (clickable ? 0.05 : 0) + (raw.length === text.length ? 0.02 : 0);
+        if (adj > bestScore) {
+          bestScore = adj;
+          best = target;
+        }
+      }
+      if (best) used.add(best);
+      return best || null;
+    });
+  }
+
+  /**
+   * Locate a visible question card by its text when no semantic selector
+   * matches (Edpuzzle's current React card has only hashed class names).
+   */
+  function detectForText(questionText, optionTexts) {
+    if (!questionText || !Array.isArray(optionTexts) || optionTexts.length < 2) return null;
+    const keyText = EPAI.key(questionText);
+    const words = keyText.split(" ").slice(0, 8);
+    if (!words.length) return null;
+    const probe = words.slice().sort(function (a, b) { return b.length - a.length; })[0];
+    if (!probe || probe.length < 4) return null;
+    const needle = words.slice(0, 6).join(" ");
+
+    const roots = document.body.querySelectorAll("div,section,main,form,aside,article");
+    let best = null;
+    for (const el of roots) {
+      if (el.closest && el.closest("#epai-root")) continue;
+      const raw = el.textContent || "";
+      if (raw.length < keyText.length || raw.length > 6000) continue;
+      if (raw.toLowerCase().indexOf(probe) < 0) continue;
+      if (EPAI.key(raw).indexOf(needle) < 0) continue;
+      if (!isVisible(el)) continue;
+      const els = matchOptionElements(el, optionTexts);
+      const found = els.filter(Boolean).length;
+      if (found < 2) continue;
+      const r = el.getBoundingClientRect();
+      const area = r.width * r.height;
+      if (!best || area < best.area) best = { el: el, els: els, area: area };
+    }
+    if (!best) return null;
+    return {
+      text: questionText,
+      options: optionTexts.map(function (t, i) {
+        return { text: t, el: best.els[i] || null };
+      }),
+      el: best.el,
+      score: 50,
+      signature: "text:" + keyText
+    };
+  }
+
   EPAI.scrape = {
     detect: detect,
+    detectForText: detectForText,
     watch: watch,
     highlight: highlight,
     clearHighlight: clearHighlight,
     matchElements: matchElements,
+    matchOptionElements: matchOptionElements,
     clickElement: clickElement,
     isVisible: isVisible,
     _collectCandidates: collectCandidates

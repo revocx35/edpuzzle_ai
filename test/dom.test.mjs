@@ -32,13 +32,30 @@ const PAGE = `<!doctype html>
 </body></html>`;
 
 function makeBrowser(settings, onMessage) {
+  const store = { settings };
+  const listeners = [];
   return {
     storage: {
       local: {
-        get: async (key) => (key === "settings" ? { settings } : {}),
-        set: async () => {}
+        get: async (key) => {
+          if (typeof key === "string") return key in store ? { [key]: store[key] } : {};
+          if (Array.isArray(key)) {
+            const out = {};
+            key.forEach((k) => { if (k in store) out[k] = store[k]; });
+            return out;
+          }
+          return Object.assign({}, store);
+        },
+        set: async (obj) => {
+          const changes = {};
+          for (const k of Object.keys(obj)) {
+            changes[k] = { newValue: obj[k], oldValue: store[k] };
+            store[k] = obj[k];
+          }
+          listeners.forEach((fn) => { try { fn(changes, "local"); } catch (err) { /* ignore */ } });
+        }
       },
-      onChanged: { addListener() {} }
+      onChanged: { addListener: (fn) => listeners.push(fn) }
     },
     runtime: {
       sendMessage: async (msg) => onMessage(msg),
@@ -161,7 +178,8 @@ test("detects, solves and highlights an Edpuzzle question without submitting", a
   doc.querySelector(".submit").addEventListener("click", () => { submitClicks += 1; });
   doc.querySelectorAll(".choice").forEach((b) => b.addEventListener("click", () => { choiceClicks += 1; }));
 
-  const scripts = ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "main.js"];
+  const scripts = ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "main.js", "speedhook.js", "speedclient.js"];
+  const nativeGetRate = Object.getOwnPropertyDescriptor(window.HTMLMediaElement.prototype, "playbackRate").get;
   for (const name of scripts) window.eval(src(name));
 
   // boot + detection + solve
@@ -191,9 +209,10 @@ test("detects, solves and highlights an Edpuzzle question without submitting", a
 
   assert.ok(doc.querySelector(".epai-pick-badge"), "a badge is drawn next to the pick");
 
-  // speed control drives the real media element
+  // speed control drives the real media element through storage -> speedclient -> hook
   window.__EPAI_MAIN__.speed.setRate(2.5, { user: true });
-  assert.equal(video.playbackRate, 2.5, "playbackRate is applied");
+  await sleep(50);
+  assert.equal(nativeGetRate.call(video), 2.5, "playbackRate is applied by the MAIN-world hook");
   assert.equal(shadow.querySelector(".rateOut").textContent, "2.50×", "panel reflects the rate");
 
   // quiz metadata from the page hook
@@ -251,4 +270,116 @@ test("no question overlay means no model call", async (t) => {
   await sleep(1600);
   assert.equal(llmCalls, 0);
   assert.equal(window.document.getElementById("epai-root").shadowRoot.querySelector(".qtext").classList.contains("empty"), true);
+});
+
+test("solves a hashed-class question card when the video is in an iframe", async (t) => {
+  // Mirrors the real Edpuzzle page: no <video> (YouTube embed) and a question
+  // card whose class names are all CSS-module hashes.
+  const page = `<!doctype html><html><body>
+    <main class="idr2z_7Dzu">
+      <div class="d8bbmdI1_z">
+        <div class="xLTljSnEfc fr5O7R7ZkI">
+          <div class="pfWwTwT5UW SMzyKUIt3w"><span>MULTIPLE-CHOICE QUESTION</span></div>
+          <div class="hS8f2KA1 q1"><p>What is the equation for work?</p></div>
+          <div class="Q1w2e3r4">
+            <div class="optA"><span>W = F × d</span></div>
+            <div class="optB"><span>W = m × a</span></div>
+            <div class="optC"><span>W = P / t</span></div>
+          </div>
+        </div>
+      </div>
+    </main>
+    <iframe src="https://www.youtubeeducation.com/embed/w4QFJb9a8vo"></iframe>
+  </body></html>`;
+
+  const dom = new JSDOM(page, {
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    url: "https://edpuzzle.com/assignments/abc123/watch?attachmentId=xyz"
+  });
+  const { window } = dom;
+  t.after(() => window.close());
+  const doc = window.document;
+
+  window.Element.prototype.getBoundingClientRect = function () {
+    return { width: 400, height: 120, top: 10, left: 10, right: 410, bottom: 130, x: 10, y: 10 };
+  };
+
+  const asked = [];
+  const llmBodies = [];
+  window.browser = {
+    storage: {
+      local: { get: async () => ({ settings: {
+        enabled: true, provider: "openai", baseUrl: "https://api.openai.com/v1",
+        apiKey: "sk-test", model: "gpt-4o-mini", autoSolve: true, autoClickChoice: false,
+        frameCount: 2, frameSpan: 60, frameWidth: 640, useScreenshots: false,
+        defaultRate: 1, lockRate: true
+      } }), set: async () => {} },
+      onChanged: { addListener() {} }
+    },
+    runtime: {
+      sendMessage: async (msg) => {
+        asked.push(msg.type);
+        if (msg.type === "frames.status") return { ok: true, time: 105, paused: true, rate: 1 };
+        if (msg.type === "frames.get") return { ok: false, error: "no-frame" };
+        if (msg.type === "capture") return { ok: false, error: "blocked" };
+        if (msg.type === "page.inject") return { ok: true };
+        if (msg.type === "llm") {
+          llmBodies.push(msg);
+          return { ok: true, text: JSON.stringify({
+            answer_indices: [0], answer_text: "W = F × d",
+            explanation: "Work is force times displacement.", confidence: 0.9
+          }) };
+        }
+        return { ok: true };
+      },
+      onMessage: { addListener() {} },
+      getManifest: () => ({ version: "1.0.1" })
+    },
+    tabs: {}, permissions: { contains: async () => true }
+  };
+
+  window.addEventListener("message", (ev) => {
+    const d = ev.data;
+    if (!d || d.source !== "epai-content" || d.type !== "fetch-quiz") return;
+    window.postMessage({
+      source: "epai-hook", type: "quiz", requestId: d.requestId, ok: true,
+      data: {
+        title: "Work, Power, Energy", source: "youtube",
+        questions: [{
+          _id: "q1", time: 105, type: "multiple-choice",
+          body: [{ text: "What is the equation for work?" }],
+          choices: [
+            { _id: "c1", body: [{ text: "W = F × d" }] },
+            { _id: "c2", body: [{ text: "W = m × a" }] },
+            { _id: "c3", body: [{ text: "W = P / t" }] }
+          ]
+        }]
+      }
+    }, "*");
+  });
+
+  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "main.js"]) {
+    window.eval(src(name));
+  }
+
+  // The player iframe reports its playhead over postMessage.
+  window.EPAI.frames.context = async () => ({ frames: [], cues: [], time: 105, source: "none", note: "test" });
+  const sendTick = () => window.postMessage({ source: "epai-embed", type: "tick", time: 105, paused: true, rate: 1 }, "*");
+  sendTick();
+  const ticker = setInterval(sendTick, 300);
+  t.after(() => clearInterval(ticker));
+
+  await sleep(3200);
+
+  const shadow = doc.getElementById("epai-root").shadowRoot;
+  assert.match(shadow.querySelector(".qtext").textContent, /equation for work/, "question shown from the API + playhead time");
+  assert.equal(shadow.querySelectorAll(".opt").length, 3);
+  assert.equal(shadow.querySelector(".opt.pick").dataset.index, "0");
+  assert.match(shadow.querySelector(".atext").textContent, /W = F/);
+
+  assert.match(doc.querySelector(".optA").style.outline, /3px/, "hashed-class option is outlined");
+  assert.equal(llmBodies.length, 1);
+  assert.equal(llmBodies[0].images.length, 0, "solved without any video element in this document");
+  assert.equal(window.__EPAI_MAIN__.draft.time, 105, "playhead came from the embed's postMessage tick");
 });

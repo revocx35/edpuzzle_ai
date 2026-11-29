@@ -140,11 +140,113 @@
     return out;
   }
 
+  /*
+   * The player iframe (YouTube / YouTube-Education) posts its playhead here
+   * every second. Direct window.postMessage is used instead of a background
+   * frame relay: no frame-id registration, and it works cross-origin.
+   */
+  const embedState = { time: null, paused: null, rate: null, at: 0 };
+  const pendingReplies = new Map();
+
+  window.addEventListener("message", function (ev) {
+    const d = ev.data;
+    if (!d || d.source !== "epai-embed") return;
+    if (d.type === "tick") {
+      embedState.time = Number(d.time) || 0;
+      embedState.paused = !!d.paused;
+      embedState.rate = Number(d.rate) || 1;
+      embedState.at = Date.now();
+      return;
+    }
+    if (d.requestId && pendingReplies.has(d.requestId)) {
+      const resolve = pendingReplies.get(d.requestId);
+      pendingReplies.delete(d.requestId);
+      resolve(d);
+    }
+  });
+
+  function embedFrame() {
+    const frames = document.querySelectorAll("iframe");
+    for (const frame of frames) {
+      const src = frame.src || "";
+      if (/youtube(-nocookie|education)?\.com\/embed\//.test(src)) return frame;
+    }
+    return null;
+  }
+
+  function askEmbed(type, extra, timeout) {
+    return new Promise(function (resolve) {
+      const frame = embedFrame();
+      if (!frame || !frame.contentWindow) {
+        resolve(null);
+        return;
+      }
+      const requestId = EPAI.uid("f");
+      const timer = setTimeout(function () {
+        pendingReplies.delete(requestId);
+        resolve(null);
+      }, timeout || 4000);
+      pendingReplies.set(requestId, function (msg) {
+        clearTimeout(timer);
+        resolve(msg);
+      });
+      try {
+        frame.contentWindow.postMessage(
+          Object.assign({ source: "epai-top", type: type, requestId: requestId }, extra || {}),
+          "*"
+        );
+      } catch (err) {
+        clearTimeout(timer);
+        pendingReplies.delete(requestId);
+        resolve(null);
+      }
+    });
+  }
+
   async function bridge(count) {
-    try {
-      const res = await browser.runtime.sendMessage({ type: "frames.get", count: count });
-      if (res && res.ok) return res;
-    } catch (err) { /* no registered frame */ }
+    const res = await askEmbed("get-frames", { count: count });
+    if (res && res.ok && Array.isArray(res.frames) && res.frames.length) return res;
+    return null;
+  }
+
+  async function bridgeStatus() {
+    if (embedState.at && Date.now() - embedState.at < 4000) {
+      return { ok: true, time: embedState.time, paused: embedState.paused, rate: embedState.rate };
+    }
+    const res = await askEmbed("get-status", {});
+    if (res && res.ok) {
+      embedState.time = Number(res.time) || 0;
+      embedState.paused = !!res.paused;
+      embedState.rate = Number(res.rate) || 1;
+      embedState.at = Date.now();
+      return res;
+    }
+    return null;
+  }
+
+  /**
+   * Where is the playhead right now? Uses this document's <video>, or the
+   * player iframe (YouTube embeds) when the video is not in this frame.
+   */
+  async function status() {
+    const video = ensure();
+    if (video) {
+      return {
+        time: Number(video.currentTime) || 0,
+        paused: !!video.paused,
+        rate: Number(video.playbackRate) || 1,
+        source: "video"
+      };
+    }
+    const bridged = await bridgeStatus();
+    if (bridged) {
+      return {
+        time: Number(bridged.time) || 0,
+        paused: !!bridged.paused,
+        rate: Number(bridged.rate) || 1,
+        source: "iframe"
+      };
+    }
     return null;
   }
 
@@ -259,6 +361,7 @@
     recent: recent,
     trackCues: trackCues,
     configure: configure,
+    status: status,
     _state: state
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);

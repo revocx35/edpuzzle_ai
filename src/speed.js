@@ -1,10 +1,11 @@
 /*
- * speed.js — playback speed control that survives Edpuzzle's own rate updates.
+ * speed.js — the speed control's state and UI side.
  *
- * For videos rendered inside the page we set HTMLMediaElement.playbackRate and
- * re-assert it on ratechange / a slow guard interval. For YouTube-embedded
- * Edpuzzles there is no <video> in this document, so the rate is relayed to the
- * YouTube iframe helper (ytframe.js) through the background script.
+ * The actual rate change happens in speedhook.js (MAIN world, every frame,
+ * including the YouTube embed). This module only publishes the desired state to
+ * browser.storage.local under "speed"; speedclient.js in every frame forwards it
+ * to the hook. That is the same mechanism the owner's Forced Speeder uses, and
+ * it needs no frame-id relay or background round-trip.
  */
 (function (root) {
   "use strict";
@@ -16,78 +17,33 @@
   const state = {
     desired: 1,
     lock: true,
-    active: false,
-    video: null,
-    usingBridge: false
+    active: false
   };
 
   const listeners = [];
-  let guard = null;
-  let hooked = null;
 
   function emit() {
-    const snapshot = { rate: state.desired, active: state.active, usingBridge: state.usingBridge, lock: state.lock };
+    const snapshot = { rate: state.desired, active: state.active, lock: state.lock, usingBridge: false };
     listeners.forEach(function (cb) {
       try { cb(snapshot); } catch (err) { /* ignore */ }
     });
   }
 
-  function pickVideo() {
+  function publish() {
     try {
-      const v = EPAI.frames.findVideo();
-      if (v) state.video = v;
-    } catch (err) { /* ignore */ }
-    return state.video;
-  }
-
-  function hook(video) {
-    if (!video || hooked === video) return;
-    hooked = video;
-    const onRate = function () {
-      if (!state.active) {
-        state.desired = Number(video.playbackRate) || 1;
-        emit();
-        return;
-      }
-      if (state.lock && Math.abs(video.playbackRate - state.desired) > 0.01) {
-        setTimeout(function () {
-          try { video.playbackRate = state.desired; } catch (err) { /* ignore */ }
-        }, 0);
-      }
-    };
-    try { video.addEventListener("ratechange", onRate, true); } catch (err) { /* ignore */ }
-    try { video.addEventListener("play", function () { if (state.active) onRate(); }, true); } catch (err) { /* ignore */ }
-  }
-
-  function setVideoRate(video, rate) {
-    if (!video) return;
-    try {
-      video.playbackRate = rate;
-      if (Math.abs(video.playbackRate - rate) > 0.01) {
-        // Some players expose a rate setter that silently clamps; try the prototype setter.
-        try {
-          const desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "playbackRate");
-          if (desc && desc.set) desc.set.call(video, rate);
-        } catch (err) { /* ignore */ }
-      }
+      const pending = browser.storage.local.set({
+        speed: { active: state.active, speed: state.desired, lock: state.lock }
+      });
+      if (pending && pending.catch) pending.catch(function () {});
     } catch (err) { /* ignore */ }
   }
 
   function setRate(rate, opts) {
     const n = EPAI.clamp(Number(rate) || 1, MIN, MAX);
     state.desired = n;
-    if (!opts || opts.user) state.active = true;
-    const video = pickVideo();
-    if (video) {
-      state.usingBridge = false;
-      hook(video);
-      setVideoRate(video, n);
-    } else {
-      state.usingBridge = true;
-      try {
-        browser.runtime.sendMessage({ type: "speed.set", rate: n }).catch(function () {});
-      } catch (err) { /* ignore */ }
-    }
+    if (!opts || opts.user) state.active = n !== 1;
+    if (n === 1) state.active = false;
+    publish();
     emit();
     return n;
   }
@@ -95,36 +51,39 @@
   function init(settings, onChange) {
     if (typeof onChange === "function") listeners.push(onChange);
     state.lock = settings.lockRate !== false;
-    guard = setInterval(function () {
-      const video = pickVideo();
-      if (!video) return;
-      hook(video);
-      if (state.active && state.lock && Math.abs(video.playbackRate - state.desired) > 0.01) {
-        setVideoRate(video, state.desired);
-      }
-    }, 1200);
 
-    const initial = Number(settings.defaultRate) || 1;
-    if (initial > 1.001 || initial < 0.999) {
-      setRate(initial, { user: true });
-    } else {
-      state.desired = 1;
-      emit();
-    }
+    const fallback = Number(settings.defaultRate) || 1;
+    try {
+      const pending = browser.storage.local.get("speed");
+      if (pending && pending.then) {
+        pending.then(function (stored) {
+          const saved = stored && stored.speed;
+          if (saved && isFinite(saved.speed) && saved.speed > 0) {
+            state.desired = EPAI.clamp(Number(saved.speed), MIN, MAX);
+            state.lock = saved.lock !== false;
+            state.active = saved.active !== false && state.desired !== 1;
+          } else if (fallback > 1) {
+            state.desired = fallback;
+            state.active = true;
+            publish();
+          }
+          emit();
+        }).catch(function () { emit(); });
+      }
+    } catch (err) { /* ignore */ }
+
     return {
       setRate: setRate,
       getState: function () {
-        return { rate: state.desired, lock: state.lock, active: state.active, usingBridge: state.usingBridge };
+        return { rate: state.desired, lock: state.lock, active: state.active };
       },
       setLock: function (on) {
         state.lock = !!on;
+        publish();
         emit();
       },
-      refresh: function () {
-        const v = pickVideo();
-        if (v) hook(v);
-      },
-      destroy: function () { if (guard) clearInterval(guard); }
+      refresh: function () { /* every frame applies the stored state itself */ },
+      destroy: function () { /* nothing to tear down */ }
     };
   }
 

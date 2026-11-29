@@ -116,8 +116,10 @@
 
   function pickQuestion() {
     const video = EPAI.frames.findVideo();
-    const time = video ? Number(video.currentTime) : null;
     const draft = state.draft;
+    const time = video
+      ? Number(video.currentTime)
+      : (draft && draft.time != null ? draft.time : null);
     const apiQ = state.quiz && time != null ? EPAI.questionAt(state.quiz.questions, time, 6) : null;
 
     let text = draft ? draft.text : "";
@@ -273,13 +275,31 @@
   }
 
   function showApiQuestion(apiQuestion, time) {
-    const els = EPAI.scrape.matchElements(apiQuestion.options.map(function (o) { return o.text; }),
-      state.draft && state.draft.options ? state.draft.options : []);
+    const optionTexts = apiQuestion.options.map(function (o) { return o.text; });
+    let found = null;
+    try {
+      found = EPAI.scrape.detectForText(apiQuestion.text, optionTexts);
+    } catch (err) { found = null; }
+    if (!found) {
+      try { found = EPAI.scrape.detect(); } catch (err) { found = null; }
+    }
+    let els = [];
+    if (found && Array.isArray(found.options) && found.options.length) {
+      els = optionTexts.map(function (text, i) {
+        const f = found.options[i];
+        return f && f.el && EPAI.similarity(text, f.text) >= 0.7 ? f.el : null;
+      });
+      if (els.filter(Boolean).length < 2) {
+        els = EPAI.scrape.matchElements(optionTexts, found.options);
+      }
+    }
+    const sig = "api:" + (apiQuestion.id || EPAI.key(apiQuestion.text));
     state.draft = {
       text: apiQuestion.text,
       options: apiQuestion.options.map(function (o, i) { return { text: o.text, el: els[i] || null }; }),
-      el: null,
-      signature: "api:" + (apiQuestion.id || EPAI.key(apiQuestion.text)),
+      el: found ? found.el : null,
+      signature: sig,
+      time: time,
       score: 99
     };
     state.currentText = apiQuestion.text;
@@ -315,6 +335,12 @@
       if (!state.settings.enabled || !state.lastAnswer) return;
       let fresh = null;
       try { fresh = EPAI.scrape.detect(); } catch (err) { fresh = null; }
+      if (!fresh && state.draft && state.draft.options && state.draft.options.length) {
+        try {
+          fresh = EPAI.scrape.detectForText(state.lastAnswer.text,
+            state.draft.options.map(function (o) { return o.text; }));
+        } catch (err) { fresh = null; }
+      }
       if (!fresh) return;
       if (EPAI.similarity(fresh.text, state.lastAnswer.text) < 0.8) return;
       const marked = fresh.options.some(function (o) {
@@ -326,17 +352,26 @@
       refreshHighlight();
     }, 2000);
 
-    setInterval(function () {
+    let statusInFlight = false;
+    setInterval(async function () {
+      if (statusInFlight) return;
       if (!state.settings.enabled || !state.quiz || !state.quiz.questions.length) return;
-      const video = EPAI.frames.findVideo();
-      if (!video || !video.paused) return;
-      if (state.draft) return;
-      const q = EPAI.questionAt(state.quiz.questions, video.currentTime, 1.6);
-      if (!q) return;
-      const sig = "api:" + (q.id || EPAI.key(q.text));
-      if (state.apiDraft === sig) return;
-      state.apiDraft = sig;
-      showApiQuestion(q, video.currentTime);
+      if (state.draft || state.busy) return;
+      statusInFlight = true;
+      try {
+        const st = await EPAI.frames.status();
+        if (!st || !st.paused) return;
+        const q = EPAI.questionAt(state.quiz.questions, st.time, 1.8);
+        if (!q) return;
+        const sig = "api:" + (q.id || EPAI.key(q.text));
+        if (state.apiDraft === sig) return;
+        state.apiDraft = sig;
+        showApiQuestion(q, st.time);
+      } catch (err) {
+        /* playhead status is best effort */
+      } finally {
+        statusInFlight = false;
+      }
     }, 1200);
   }
 

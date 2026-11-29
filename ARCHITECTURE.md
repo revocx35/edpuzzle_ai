@@ -28,7 +28,7 @@ Hard rules enforced by code review and tests:
 | `src/content/speed.js` | content | `playbackRate` control with rate re-assertion |
 | `src/content/panel.js` | content | Shadow-DOM UI |
 | `src/content/settings.js` + `shared.js` | both | Defaults/storage, pure helpers |
-| `src/ytframe.js` | content in YouTube embed | Frames/captions/speed for YouTube-sourced Edpuzzle videos |
+| `src/ytframe.js` | content in YouTube embed | Frames/captions/speed/playhead for YouTube-sourced Edpuzzle videos (`youtube.com`, `youtube-nocookie.com`, `youtubeeducation.com`) |
 | `src/options/*` | extension page | Settings form, permission grants, connection test |
 | `src/popup/*` | extension page | Enable toggle, panel toggle, status |
 
@@ -93,6 +93,23 @@ does not depend on Edpuzzle's markup at all.
 Detection runs on a 120 ms-debounced `MutationObserver` plus a 900 ms interval, and
 only fires when the question signature (normalized prompt + option keys) changes.
 
+**Hashed-class cards (current Edpuzzle).** The live question card is built from
+CSS-module class names (`xLTljSnEfc`, `pfWwTwT5UW`, …) with no dialog role, so
+neither the class selectors nor the structural scorer can see it. When the API
+knows a question is active at the playhead, the content script calls
+`scrape.detectForText(questionText, optionTexts)`: it walks visible containers
+whose text contains the question, then finds the element for each option by its
+text (exact normalized match, containment, or ≥ 0.72 similarity), preferring a
+clickable ancestor. The smallest container with at least two matched options
+wins. This works without any class names and with `<div>` choices.
+
+**Playhead in an iframe.** Edpuzzle plays school videos through a YouTube embed
+(`youtubeeducation.com/embed/...`), so there is no `<video>` in the assignment
+document. `frames.status()` asks the background for the registered player frame
+(`epai:status` → `{time, paused, rate, duration}`); the API/time question trigger
+uses that instead of `video.currentTime`.
+
+
 ## Solving
 
 ```
@@ -137,11 +154,33 @@ panel.showAnswer(answer)
 
 ## Speed control
 
-`video.playbackRate` is set directly, then re-asserted on `ratechange` (capture),
-on `play`, and on a 1.2 s guard while the user has taken control. Until the user
-touches the slider, the panel follows the player's own rate. With no `<video>` in
-the Edpuzzle document (YouTube embed), the rate is relayed to the registered
-iframe and applied there by `ytframe.js`.
+`speedhook.js` runs in the page's own JS world (`world: "MAIN"`) at
+`document_start` in every frame matched by the extension (Edpuzzle, plus
+`youtube.com`, `youtube-nocookie.com` and `youtubeeducation.com` embeds). While a
+speed is forced it replaces the `playbackRate` accessor on
+`HTMLMediaElement.prototype`:
+
+- the page's writes are recorded but not applied,
+- reads return the rate the page last wrote (so a player asking "is this still
+  1×?" sees 1),
+- real `ratechange` events are hidden from the page,
+- the true rate is re-asserted on `play`/`seeked`/`loadedmetadata` and by a 1 s
+  sweep (which also covers elements created later).
+
+`speedclient.js` (isolated world, same frames) reads `browser.storage.local.speed`
+and forwards it to the hook as a `epai:speed-config` CustomEvent; it also listens
+to `storage.onChanged`. The panel writes that storage key. There is no frame-id
+registration and no background relay: every frame applies the same stored state.
+
+## Playhead from the player iframe
+
+Edpuzzle plays YouTube-sourced videos in an embed, so the assignment document has
+no `<video>`. `ytframe.js` posts `{source:"epai-embed", type:"tick", time, paused,
+rate}` to its parent every second and on `play`/`pause`/`seeked`. `frames.js` in
+the top page caches the latest tick, and `status()` uses it (or asks the iframe
+directly with `epai-top`/`get-status`). Frames for the model are requested the same
+way (`get-frames` with a request id), so no background round-trip is involved.
+
 
 ## Failure modes
 
@@ -149,6 +188,8 @@ iframe and applied there by `ytframe.js`.
 | --- | --- |
 | Page hook blocked / API 403 | Panel says quiz list unavailable; DOM detection still works |
 | Canvas tainted | Frames omitted, optional screenshot fallback, model asked from the question alone |
+| Video in a YouTube embed | No `<video>` in the page: playhead/frames/speed go through `ytframe.js` (registered by frame id) |
+| Edpuzzle changes the question card classes | Text-based `detectForText` still finds it by prompt/option text |
 | No frames at all | Prompt states “no video frames”; answer still returned with lower confidence |
 | Model returns non-JSON | One clear error in the status line with a truncated raw reply |
 | Tab reloaded mid-request | `sendMessage` throws; message tells the user to reload |

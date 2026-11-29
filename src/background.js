@@ -7,6 +7,7 @@
 
 const api = browser;
 const frameRegistry = new Map(); // tabId -> { frameId, url }
+const desiredRate = new Map(); // tabId -> playback rate the user chose
 
 function ok(data) { return Object.assign({ ok: true }, data || {}); }
 function fail(code, message) { return { ok: false, code: code, error: message }; }
@@ -240,7 +241,16 @@ async function handle(msg, sender) {
     case "frames.register": {
       if (!sender.tab || sender.frameId == null) return fail("tab", "No frame context.");
       frameRegistry.set(sender.tab.id, { frameId: sender.frameId, url: sender.url });
+      const rate = desiredRate.get(sender.tab.id);
+      if (rate != null) {
+        relayToFrame(sender.tab.id, { type: "epai:set-rate", rate: rate }).catch(function () {});
+      }
       return ok({});
+    }
+
+    case "frames.status": {
+      if (!sender.tab) return fail("tab", "No tab context.");
+      return relayToFrame(sender.tab.id, { type: "epai:status" });
     }
 
     case "frames.get": {
@@ -251,6 +261,7 @@ async function handle(msg, sender) {
 
     case "speed.set": {
       if (!sender.tab) return fail("tab", "No tab context.");
+      desiredRate.set(sender.tab.id, Number(msg.rate) || 1);
       return relayToFrame(sender.tab.id, { type: "epai:set-rate", rate: msg.rate });
     }
 
@@ -291,4 +302,5 @@ api.runtime.onMessage.addListener(function (msg, sender) {
 
 api.tabs.onRemoved.addListener(function (tabId) {
   frameRegistry.delete(tabId);
+  desiredRate.delete(tabId);
 });

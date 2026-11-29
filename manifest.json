@@ -2,14 +2,16 @@
   "manifest_version": 3,
   "name": "Edpuzzle AI Assistant",
   "short_name": "Edpuzzle AI",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "description": "AI answer suggestions built from the video, plus playback speed control. You review and submit; the extension never submits for you.",
   "browser_specific_settings": {
     "gecko": {
       "id": "edpuzzle-ai@revocx.dev",
       "strict_min_version": "128.0",
       "data_collection_permissions": {
-        "required": ["none"]
+        "required": [
+          "none"
+        ]
       }
     }
   },
@@ -20,20 +22,32 @@
     "96": "icons/icon-96.png",
     "128": "icons/icon-128.png"
   },
-  "permissions": ["storage", "tabs", "scripting", "activeTab"],
+  "permissions": [
+    "storage",
+    "tabs",
+    "scripting",
+    "activeTab"
+  ],
   "host_permissions": [
     "*://*.edpuzzle.com/*",
     "*://www.youtube.com/*",
     "*://www.youtube-nocookie.com/*",
+    "*://*.youtubeeducation.com/*",
     "https://api.anthropic.com/*",
     "https://api.openai.com/*",
     "https://openrouter.ai/*",
     "http://localhost/*",
     "http://127.0.0.1/*"
   ],
-  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
   "background": {
-    "scripts": ["src/settings.js", "src/background.js"]
+    "scripts": [
+      "src/settings.js",
+      "src/background.js"
+    ]
   },
   "action": {
     "default_title": "Edpuzzle AI Assistant",
@@ -49,7 +63,9 @@
   },
   "content_scripts": [
     {
-      "matches": ["*://*.edpuzzle.com/*"],
+      "matches": [
+        "*://*.edpuzzle.com/*"
+      ],
       "js": [
         "src/settings.js",
         "src/shared.js",
@@ -64,12 +80,46 @@
     },
     {
       "matches": [
+        "*://*.edpuzzle.com/*",
         "*://www.youtube.com/embed/*",
-        "*://www.youtube-nocookie.com/embed/*"
+        "*://www.youtube-nocookie.com/embed/*",
+        "*://www.youtubeeducation.com/embed/*"
       ],
-      "js": ["src/shared.js", "src/frames.js", "src/ytframe.js"],
+      "js": [
+        "src/speedhook.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.edpuzzle.com/*",
+        "*://www.youtube.com/embed/*",
+        "*://www.youtube-nocookie.com/embed/*",
+        "*://www.youtubeeducation.com/embed/*"
+      ],
+      "js": [
+        "src/speedclient.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    },
+    {
+      "matches": [
+        "*://www.youtube.com/embed/*",
+        "*://www.youtube-nocookie.com/embed/*",
+        "*://www.youtubeeducation.com/embed/*"
+      ],
+      "js": [
+        "src/shared.js",
+        "src/frames.js",
+        "src/ytframe.js"
+      ],
       "run_at": "document_idle",
-      "all_frames": false
+      "all_frames": true
     }
   ]
 }

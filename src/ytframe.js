@@ -14,6 +14,58 @@
   let registered = false;
   let videoEl = null;
 
+  function postToParent(type, extra) {
+    try {
+      window.parent.postMessage(Object.assign({ source: "epai-embed", type: type }, extra || {}), "*");
+    } catch (err) { /* ignore */ }
+  }
+
+  function statusPayload() {
+    const v = attach();
+    if (!v) return null;
+    return {
+      time: Number(v.currentTime) || 0,
+      paused: !!v.paused,
+      rate: Number(v.playbackRate) || 1,
+      duration: Number(v.duration) || 0
+    };
+  }
+
+  function tick() {
+    const status = statusPayload();
+    if (status) postToParent("tick", status);
+  }
+
+  window.addEventListener("message", function (ev) {
+    if (ev.source !== window.parent) return;
+    const d = ev.data;
+    if (!d || d.source !== "epai-top") return;
+    if (d.type === "get-status") {
+      const status = statusPayload();
+      postToParent("status", Object.assign({ requestId: d.requestId, ok: !!status }, status || {}));
+      return;
+    }
+    if (d.type === "get-frames") {
+      const v = attach();
+      if (!v) {
+        postToParent("frames", { requestId: d.requestId, ok: false });
+        return;
+      }
+      const count = Math.max(1, Math.min(6, Number(d.count) || 3));
+      const frames = EPAI.frames.recent(count, 60);
+      const current = EPAI.frames.capture(v, 640, 0.62);
+      if (current) frames.push(current);
+      postToParent("frames", {
+        requestId: d.requestId,
+        ok: true,
+        frames: frames.slice(-count),
+        cues: captions.slice(-200),
+        time: Number(v.currentTime) || 0,
+        paused: !!v.paused
+      });
+    }
+  });
+
   function findVideo() {
     return document.querySelector("video.html5-main-video") ||
       document.querySelector("video") || null;
@@ -94,7 +146,20 @@
         ok: true,
         frames: frames.slice(-(msg.count || 3)),
         cues: captions.slice(-200),
-        time: Number(v.currentTime) || 0
+        time: Number(v.currentTime) || 0,
+        paused: !!v.paused,
+        rate: Number(v.playbackRate) || 1
+      });
+    }
+    if (msg.type === "epai:status") {
+      const v = attach();
+      if (!v) return Promise.resolve({ ok: false, error: "no-video" });
+      return Promise.resolve({
+        ok: true,
+        time: Number(v.currentTime) || 0,
+        paused: !!v.paused,
+        rate: Number(v.playbackRate) || 1,
+        duration: Number(v.duration) || 0
       });
     }
     if (msg.type === "epai:set-rate") {
@@ -107,6 +172,10 @@
   register();
   startCaptionWatch();
   setInterval(function () { attach(); register(); }, 2500);
+  setInterval(tick, 1000);
+  ["play", "pause", "seeked", "ratechange"].forEach(function (type) {
+    window.addEventListener(type, tick, true);
+  });
   setInterval(function () {
     if (desiredRate != null && videoEl && Math.abs(videoEl.playbackRate - desiredRate) > 0.01) {
       setRate(desiredRate);
