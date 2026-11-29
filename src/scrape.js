@@ -35,8 +35,10 @@
   ].join(",");
 
   const ACTION_RE = /^(submit|continue|check|next|skip|replay|rewatch|done|finish|try again|see results?|close|back)$/i;
+  const ACTION_PREFIX_RE = /^(submit|continue|check answer|next question|rewatch)\b/i;
   const NEGATIVE_RE = /(settings|search|comment|transcript|caption|header|nav|toolbar|sidebar|notification|chat)/i;
   const POSITIVE_RE = /(question|quiz|prompt|assessment)/i;
+  const TYPE_LABEL_RE = /^(multiple[\s-]?choice|open[\s-]?ended|true[\s-]?false)\s+question$/i;
 
   let highlightBadges = [];
   let highlightEls = [];
@@ -73,7 +75,33 @@
     const t = textOf(el);
     if (!t) return false;
     if (ACTION_RE.test(t)) return true;
-    return /^(submit|continue|check answer|next question)\b/i.test(t) && t.length < 30;
+    return ACTION_PREFIX_RE.test(t) && t.length < 30;
+  }
+
+  /**
+   * Edpuzzle's current question card has no semantic classes, but it does carry
+   * a visible type label ("MULTIPLE-CHOICE QUESTION"). Use that as an anchor and
+   * climb to the card that contains the answer rows.
+   */
+  function labelRoots() {
+    const out = [];
+    const nodes = document.querySelectorAll("div,span,p,h1,h2,h3,h4,h5,section,article,strong");
+    for (const el of nodes) {
+      if (el.closest && el.closest("#epai-root")) continue;
+      const t = textOf(el);
+      if (!t || t.length > 40 || !TYPE_LABEL_RE.test(t)) continue;
+      if (!isVisible(el)) continue;
+      let node = el;
+      for (let i = 0; i < 7 && node && node !== document.body; i += 1) {
+        node = node.parentElement;
+        if (!node) break;
+        if (collectCandidates(node).length >= 2) {
+          out.push(node);
+          break;
+        }
+      }
+    }
+    return out;
   }
 
   function collectCandidates(container) {
@@ -165,6 +193,11 @@
     const doc = topDoc();
     if (!doc || !doc.body) return null;
     const roots = Array.from(doc.querySelectorAll(ROOT_SELECTOR));
+    let labeled = new Set();
+    try {
+      labeled = new Set(labelRoots());
+      labeled.forEach(function (el) { if (roots.indexOf(el) < 0) roots.push(el); });
+    } catch (err) { /* ignore */ }
     let best = null;
 
     for (const el of roots) {
@@ -179,7 +212,7 @@
       if (options.length < 2 || options.length > 8) continue;
       const qtext = headingText(el, options) || questionText(el, options);
       if (!qtext || qtext.length < 6) continue;
-      const score = scoreCandidate(el, options, qtext);
+      const score = scoreCandidate(el, options, qtext) + (labeled.has(el) ? 5 : 0);
       if (score < 4) continue;
       if (!best || score > best.score) {
         best = {

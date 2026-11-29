@@ -31,6 +31,85 @@
     };
   }
 
+  function findVideo() {
+    const vids = Array.from(document.querySelectorAll("video")).filter(function (v) {
+      return v && v.videoWidth > 0;
+    });
+    vids.sort(function (a, b) {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return rb.width * rb.height - ra.width * ra.height;
+    });
+    return vids[0] || document.querySelector("video");
+  }
+
+  function statusPayload() {
+    const v = findVideo();
+    if (!v) return null;
+    return {
+      time: Number(v.currentTime) || 0,
+      paused: !!v.paused,
+      rate: Number(v.playbackRate) || 1,
+      duration: Number(v.duration) || 0
+    };
+  }
+
+  function captureFrame(v) {
+    if (!v || !v.videoWidth) return null;
+    try {
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(1, 640 / v.videoWidth);
+      canvas.width = Math.max(2, Math.round(v.videoWidth * scale));
+      canvas.height = Math.max(2, Math.round(v.videoHeight * scale));
+      canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
+      const url = canvas.toDataURL("image/jpeg", 0.62);
+      return url && url.length > 300 ? { url: url, t: Number(v.currentTime) || 0 } : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function postToParent(type, extra) {
+    if (window.parent === window) return;
+    try {
+      window.parent.postMessage(Object.assign({ source: "epai-embed", type: type }, extra || {}), "*");
+    } catch (err) { /* ignore */ }
+  }
+
+  // Playhead + frames for the panel. speedclient runs wherever the speed works,
+  // so this also covers the player iframe even if ytframe.js did not inject.
+  setInterval(function () {
+    const status = statusPayload();
+    if (status) postToParent("tick", status);
+  }, 1000);
+
+  window.addEventListener("message", function (ev) {
+    if (ev.source !== window.parent) return;
+    const d = ev.data;
+    if (!d || d.source !== "epai-top") return;
+    if (d.type === "get-status") {
+      const status = statusPayload();
+      postToParent("status", Object.assign({ requestId: d.requestId, ok: !!status }, status || {}));
+      return;
+    }
+    if (d.type === "get-frames") {
+      const v = findVideo();
+      if (!v) {
+        postToParent("frames", { requestId: d.requestId, ok: false });
+        return;
+      }
+      const frame = captureFrame(v);
+      postToParent("frames", {
+        requestId: d.requestId,
+        ok: !!frame,
+        frames: frame ? [frame] : [],
+        cues: [],
+        time: Number(v.currentTime) || 0,
+        paused: !!v.paused
+      });
+    }
+  });
+
   function setAll(rate) {
     let touched = 0;
     for (const el of document.querySelectorAll("video, audio")) {

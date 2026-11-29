@@ -383,3 +383,70 @@ test("solves a hashed-class question card when the video is in an iframe", async
   assert.equal(llmBodies[0].images.length, 0, "solved without any video element in this document");
   assert.equal(window.__EPAI_MAIN__.draft.time, 105, "playhead came from the embed's postMessage tick");
 });
+
+test("detects the sidebar question card by its type label", async (t) => {
+  // Mirrors the real UI: "MULTIPLE-CHOICE QUESTION" label + question + two
+  // checkbox rows, all with CSS-module hash class names, no dialog role.
+  const page = `<!doctype html><html><body>
+    <div class="g9Xk2">
+      <div class="qL8mZ">
+        <div class="t5Nv1"><span>MULTIPLE-CHOICE QUESTION</span></div>
+        <p class="p2Wq7">What is the equation for work?</p>
+        <div class="r4Kd9">
+          <label class="rowA"><input type="checkbox"><span>w = f x t</span><span>Work = force x time</span></label>
+          <label class="rowB"><input type="checkbox"><span>w = f x d</span><span>Work = force x distance</span></label>
+        </div>
+        <div class="a1Pp3"><button>Rewatch</button><button disabled>Next question</button></div>
+      </div>
+    </div>
+  </body></html>`;
+
+  const dom = new JSDOM(page, {
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    url: "https://edpuzzle.com/assignments/abc123/watch?attachmentId=xyz"
+  });
+  const { window } = dom;
+  t.after(() => window.close());
+  const doc = window.document;
+
+  window.Element.prototype.getBoundingClientRect = function () {
+    return { width: 400, height: 120, top: 10, left: 10, right: 410, bottom: 130, x: 10, y: 10 };
+  };
+
+  const llmBodies = [];
+  window.browser = makeBrowser({
+    enabled: true, provider: "openai", baseUrl: "https://api.openai.com/v1", apiKey: "sk-test",
+    model: "gpt-4o-mini", autoSolve: true, autoClickChoice: false, frameCount: 2, frameSpan: 60,
+    useScreenshots: false, defaultRate: 1, lockRate: true
+  }, async (msg) => {
+    if (msg.type === "llm") {
+      llmBodies.push(msg);
+      return { ok: true, text: JSON.stringify({
+        answer_indices: [0], answer_text: "w = f x t",
+        explanation: "Work is force times distance.", confidence: 0.88
+      }) };
+    }
+    if (msg.type === "page.inject") return { ok: true };
+    return { ok: true };
+  });
+
+  window.addEventListener("message", (ev) => {
+    const d = ev.data;
+    if (!d || d.source !== "epai-content" || d.type !== "fetch-quiz") return;
+    window.postMessage({ source: "epai-hook", type: "quiz", requestId: d.requestId, ok: true, data: { title: "Work", questions: [] } }, "*");
+  });
+
+  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "main.js"]) {
+    window.eval(src(name));
+  }
+  await sleep(2200);
+
+  const shadow = doc.getElementById("epai-root").shadowRoot;
+  assert.match(shadow.querySelector(".qtext").textContent, /equation for work/);
+  assert.equal(shadow.querySelectorAll(".opt").length, 2);
+  assert.equal(shadow.querySelector(".opt.pick").dataset.index, "0");
+  assert.match(doc.querySelector(".rowA").style.outline, /3px/, "sidebar option outlined");
+  assert.equal(llmBodies.length, 1);
+  assert.match(llmBodies[0].text, /w = f x t/);
+});
