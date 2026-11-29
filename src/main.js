@@ -274,12 +274,14 @@
     if (state.settings.autoSolve && state.settings.apiKey) solve(false);
   }
 
-  function showApiQuestion(apiQuestion, time) {
+  function showApiQuestion(apiQuestion, time, preFound) {
     const optionTexts = apiQuestion.options.map(function (o) { return o.text; });
-    let found = null;
-    try {
-      found = EPAI.scrape.detectForText(apiQuestion.text, optionTexts);
-    } catch (err) { found = null; }
+    let found = preFound || null;
+    if (!found) {
+      try {
+        found = EPAI.scrape.detectForText(apiQuestion.text, optionTexts);
+      } catch (err) { found = null; }
+    }
     if (!found) {
       try { found = EPAI.scrape.detect(); } catch (err) { found = null; }
     }
@@ -356,17 +358,41 @@
     setInterval(async function () {
       if (statusInFlight) return;
       if (!state.settings.enabled || !state.quiz || !state.quiz.questions.length) return;
-      if (state.draft || state.busy) return;
+      if (state.busy) return;
       statusInFlight = true;
       try {
         const st = await EPAI.frames.status();
         if (!st || !st.paused) return;
-        const q = EPAI.questionAt(state.quiz.questions, st.time, 1.8);
-        if (!q) return;
-        const sig = "api:" + (q.id || EPAI.key(q.text));
+
+        // Several questions can share one timestamp. Pick the one whose card is
+        // actually on screen instead of always taking the first at that time.
+        const near = state.quiz.questions.filter(function (q) {
+          return q.time != null && Math.abs(q.time - st.time) <= 2.5;
+        });
+        if (!near.length) return;
+
+        let chosen = null;
+        let found = null;
+        for (const candidate of near) {
+          let card = null;
+          try {
+            card = EPAI.scrape.detectForText(candidate.text,
+              candidate.options.map(function (o) { return o.text; }));
+          } catch (err) { card = null; }
+          if (card) {
+            chosen = candidate;
+            found = card;
+            break;
+          }
+        }
+        if (!chosen) chosen = EPAI.questionAt(state.quiz.questions, st.time, 1.8);
+        if (!chosen) return;
+        if (state.currentText && EPAI.similarity(chosen.text, state.currentText) >= 0.8) return;
+
+        const sig = "api:" + (chosen.id || EPAI.key(chosen.text));
         if (state.apiDraft === sig) return;
         state.apiDraft = sig;
-        showApiQuestion(q, st.time);
+        showApiQuestion(chosen, st.time, found);
       } catch (err) {
         /* playhead status is best effort */
       } finally {

@@ -450,3 +450,103 @@ test("detects the sidebar question card by its type label", async (t) => {
   assert.equal(llmBodies.length, 1);
   assert.match(llmBodies[0].text, /w = f x t/);
 });
+
+test("moves to the second question when two share a timestamp", async (t) => {
+  const card1 = `
+    <div class="c1"><div class="l1"><span>MULTIPLE-CHOICE QUESTION</span></div>
+      <p>What is the equation for work?</p>
+      <div class="r1">
+        <label class="rowA"><input type="checkbox"><span>w = f x t</span><span>Work = force x time</span></label>
+        <label class="rowB"><input type="checkbox"><span>w = f x d</span><span>Work = force x distance</span></label>
+      </div>
+      <div><button>Rewatch</button><button disabled>Next question</button></div>
+    </div>`;
+  const card2 = `
+    <div class="c2"><div class="l2"><span>MULTIPLE-CHOICE QUESTION</span></div>
+      <p>Work happens when what occurs?</p>
+      <div class="r2">
+        <label class="o1"><input type="checkbox"><span>You apply a force over a certain distance.</span></label>
+        <label class="o2"><input type="checkbox"><span>The inertia that an object has is unchanged</span></label>
+        <label class="o3"><input type="checkbox"><span>A force is applied to an object</span></label>
+      </div>
+      <div><button>Rewatch</button><button disabled>Submit</button></div>
+    </div>`;
+
+  const dom = new JSDOM(`<!doctype html><html><body><div id="card">${card1}</div></body></html>`, {
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    url: "https://edpuzzle.com/assignments/abc123/watch?attachmentId=xyz"
+  });
+  const { window } = dom;
+  t.after(() => window.close());
+  const doc = window.document;
+
+  window.Element.prototype.getBoundingClientRect = function () {
+    return { width: 400, height: 120, top: 10, left: 10, right: 410, bottom: 130, x: 10, y: 10 };
+  };
+
+  const llmBodies = [];
+  window.browser = makeBrowser({
+    enabled: true, provider: "openai", baseUrl: "https://api.openai.com/v1", apiKey: "sk-test",
+    model: "gpt-4o-mini", autoSolve: true, autoClickChoice: false, frameCount: 2, frameSpan: 60,
+    useScreenshots: false, defaultRate: 1, lockRate: true
+  }, async (msg) => {
+    if (msg.type === "llm") {
+      llmBodies.push(msg);
+      return { ok: true, text: JSON.stringify({
+        answer_indices: [0], answer_text: "first option", explanation: "x", confidence: 0.9
+      }) };
+    }
+    if (msg.type === "page.inject") return { ok: true };
+    return { ok: true };
+  });
+
+  window.addEventListener("message", (ev) => {
+    const d = ev.data;
+    if (!d || d.source !== "epai-content" || d.type !== "fetch-quiz") return;
+    window.postMessage({
+      source: "epai-hook", type: "quiz", requestId: d.requestId, ok: true,
+      data: {
+        title: "Work", source: "youtube",
+        questions: [
+          { _id: "q1", time: 105, type: "multiple-choice",
+            body: [{ text: "What is the equation for work?" }],
+            choices: [
+              { _id: "a", body: [{ text: "w = f x t Work = force x time" }] },
+              { _id: "b", body: [{ text: "w = f x d Work = force x distance" }] }
+            ] },
+          { _id: "q2", time: 105, type: "multiple-choice",
+            body: [{ text: "Work happens when what occurs?" }],
+            choices: [
+              { _id: "c", body: [{ text: "You apply a force over a certain distance." }] },
+              { _id: "d", body: [{ text: "The inertia that an object has is unchanged" }] },
+              { _id: "e", body: [{ text: "A force is applied to an object" }] }
+            ] }
+        ]
+      }
+    }, "*");
+  });
+
+  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "main.js"]) {
+    window.eval(src(name));
+  }
+  window.EPAI.frames.context = async () => ({ frames: [], cues: [], time: 105, source: "none", note: "test" });
+
+  const tick = () => window.postMessage({ source: "epai-embed", type: "tick", time: 105, paused: true, rate: 4 }, "*");
+  tick();
+  const ticker = setInterval(tick, 300);
+  t.after(() => clearInterval(ticker));
+
+  await sleep(2000);
+  assert.match(doc.getElementById("epai-root").shadowRoot.querySelector(".qtext").textContent, /equation for work/);
+
+  // Edpuzzle advances to the second question at the same timestamp.
+  doc.getElementById("card").innerHTML = card2;
+  await sleep(3200);
+
+  const shadow = doc.getElementById("epai-root").shadowRoot;
+  assert.match(shadow.querySelector(".qtext").textContent, /Work happens/);
+  assert.equal(shadow.querySelectorAll(".opt").length, 3);
+  assert.equal(llmBodies.length, 2, "one model call per question");
+  assert.match(doc.querySelector(".o1").style.outline, /3px/);
+});

@@ -192,6 +192,29 @@ async function grantHost() {
   }
 }
 
+const SITE_ORIGINS = [
+  "*://*.edpuzzle.com/*",
+  "*://www.youtube.com/*",
+  "*://www.youtube-nocookie.com/*",
+  "*://*.youtubeeducation.com/*"
+];
+
+async function grantSites() {
+  const result = $("testResult");
+  try {
+    const granted = await browser.permissions.request({ origins: SITE_ORIGINS });
+    result.hidden = false;
+    result.className = granted ? "result ok" : "result err";
+    result.textContent = granted
+      ? "Edpuzzle and player access granted. Reload the assignment tab."
+      : "Access was not granted — the player frame cannot be reached.";
+  } catch (err) {
+    result.hidden = false;
+    result.className = "result err";
+    result.textContent = "Could not request site access: " + ((err && err.message) || err);
+  }
+}
+
 function wire() {
   Object.values(fields).forEach(function (el) {
     el.addEventListener("input", function () {
@@ -225,6 +248,7 @@ function wire() {
   $("save").addEventListener("click", function () { save(true); });
   $("test").addEventListener("click", testConnection);
   $("grant").addEventListener("click", grantHost);
+  $("grantSites").addEventListener("click", grantSites);
 
   $("reset").addEventListener("click", async function () {
     if (!confirm("Reset every setting, including the API key?")) return;
