@@ -1,0 +1,16 @@
+{
+  "name": "edpuzzle-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Firefox extension: video-aware AI answer suggestions and speed control for Edpuzzle.",
+  "scripts": {
+    "test": "node --test test/unit.test.mjs test/dom.test.mjs test/background.test.mjs",
+    "check": "node scripts/check.mjs",
+    "lint:addon": "web-ext lint --source-dir . --ignore-files test/** scripts/** node_modules/** package.json package-lock.json README.md AGENTS.md ARCHITECTURE.md dist/**",
+    "build": "web-ext build --source-dir . --artifacts-dir dist --overwrite-dest --filename \"edpuzzle_ai-{version}.zip\" --ignore-files test/** test scripts/** scripts node_modules/** package.json package-lock.json README.md AGENTS.md ARCHITECTURE.md dist/**"
+  },
+  "devDependencies": {
+    "jsdom": "^26.0.0",
+    "web-ext": "^8.0.0"
+  }
+}

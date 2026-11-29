@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Edpuzzle AI — Settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="page">
+    <header class="hero">
+      <div class="mark">AI</div>
+      <div>
+        <h1>Edpuzzle AI</h1>
+        <p class="sub">Video-aware answer suggestions and playback speed control. Nothing is ever submitted for you.</p>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>Model provider</h2>
+      <p class="hint">Any OpenAI-compatible <code>/chat/completions</code> endpoint, or the Anthropic Messages API.</p>
+
+      <div class="grid two">
+        <label class="field">
+          <span>Provider</span>
+          <select id="provider">
+            <option value="openai">OpenAI-compatible</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Model</span>
+          <input id="model" list="models" placeholder="gpt-4o-mini" autocomplete="off">
+          <datalist id="models"></datalist>
+        </label>
+      </div>
+
+      <label class="field">
+        <span>Base URL</span>
+        <input id="baseUrl" placeholder="https://api.openai.com/v1" spellcheck="false" autocomplete="off">
+        <small id="urlHint">Endpoint: <code id="endpointPreview">—</code></small>
+      </label>
+
+      <label class="field">
+        <span>API key</span>
+        <div class="with-btn">
+          <input id="apiKey" type="password" placeholder="sk-…" spellcheck="false" autocomplete="off">
+          <button id="toggleKey" class="btn ghost" type="button">Show</button>
+        </div>
+        <small>Stored in this browser profile only (<code>browser.storage.local</code>) and sent only to the endpoint above, from the extension background — never to the page.</small>
+      </label>
+
+      <div class="grid two">
+        <label class="field">
+          <span>Max tokens</span>
+          <input id="maxTokens" type="number" min="64" max="4000" step="16">
+        </label>
+        <label class="field">
+          <span>Temperature</span>
+          <input id="temperature" type="number" min="0" max="1" step="0.05">
+        </label>
+      </div>
+
+      <div class="row">
+        <button id="test" class="btn" type="button">Test connection</button>
+        <button id="grant" class="btn ghost" type="button">Grant access to this host</button>
+      </div>
+      <p id="testResult" class="result" hidden></p>
+
+      <details class="examples">
+        <summary>Example configurations</summary>
+        <table>
+          <thead><tr><th>Service</th><th>Base URL</th><th>Model</th></tr></thead>
+          <tbody>
+            <tr><td>OpenAI</td><td><code>https://api.openai.com/v1</code></td><td><code>gpt-4o-mini</code></td></tr>
+            <tr><td>Anthropic</td><td><code>https://api.anthropic.com</code></td><td><code>claude-sonnet-4-5</code></td></tr>
+            <tr><td>OpenRouter</td><td><code>https://openrouter.ai/api/v1</code></td><td><code>google/gemini-2.5-flash</code></td></tr>
+            <tr><td>Ollama (local)</td><td><code>http://localhost:11434/v1</code></td><td><code>llama3.2-vision</code></td></tr>
+            <tr><td>LM Studio</td><td><code>http://localhost:1234/v1</code></td><td>whatever is loaded</td></tr>
+          </tbody>
+        </table>
+        <p class="hint">Ollama needs <code>OLLAMA_ORIGINS=moz-extension://*</code> (or <code>*</code>) in its environment to accept extension requests. For any host not listed by default, press “Grant access to this host”.</p>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>Answers</h2>
+      <div class="check">
+        <input id="autoSolve" type="checkbox">
+        <label for="autoSolve">Solve automatically when a question appears</label>
+      </div>
+      <div class="check">
+        <input id="autoClickChoice" type="checkbox">
+        <label for="autoClickChoice">Also click the suggested option in the page</label>
+      </div>
+      <p class="hint warn">Clicking selects an answer inside Edpuzzle. It still never presses Submit / Continue / Finish, but Edpuzzle may record the attempt once you press those yourself. Leave this off if you want to pick every answer by hand.</p>
+
+      <div class="grid three">
+        <label class="field">
+          <span>Frames per question</span>
+          <input id="frameCount" type="number" min="0" max="6" step="1">
+        </label>
+        <label class="field">
+          <span>Frame lookback (s)</span>
+          <input id="frameSpan" type="number" min="10" max="300" step="5">
+        </label>
+        <label class="field">
+          <span>Frame width (px)</span>
+          <input id="frameWidth" type="number" min="320" max="1280" step="40">
+        </label>
+      </div>
+      <div class="check">
+        <input id="useScreenshots" type="checkbox">
+        <label for="useScreenshots">Fall back to a tab screenshot when the video canvas is blocked</label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Playback</h2>
+      <div class="grid two">
+        <label class="field">
+          <span>Default speed</span>
+          <input id="defaultRate" type="number" min="0.25" max="16" step="0.05">
+        </label>
+      </div>
+      <div class="check">
+        <input id="lockRate" type="checkbox">
+        <label for="lockRate">Keep re-applying the speed if the player resets it</label>
+      </div>
+      <p class="hint">Edpuzzle caps its own speed control; the extension writes <code>video.playbackRate</code> directly. Speed changes are local to your browser.</p>
+    </section>
+
+    <section class="card">
+      <h2>Panel</h2>
+      <div class="check">
+        <input id="enabled" type="checkbox">
+        <label for="enabled">Enable the panel and automatic answers</label>
+      </div>
+      <p class="hint">The toolbar icon can pause/resume the assistant per browser, and hide/show the panel per tab.</p>
+    </section>
+
+    <footer class="bar">
+      <span id="saveState" class="save-state">Changes are stored locally.</span>
+      <div class="row">
+        <button id="reset" class="btn ghost" type="button">Reset defaults</button>
+        <button id="save" class="btn primary" type="button">Save settings</button>
+      </div>
+    </footer>
+  </main>
+
+  <script src="../settings.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

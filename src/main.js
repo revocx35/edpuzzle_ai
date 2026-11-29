@@ -1,0 +1,449 @@
+/*
+ * main.js — wires the panel, speed control, Edpuzzle page hook and the AI call.
+ *
+ * Ground rule: this file never submits anything. It highlights choices in the
+ * page (and, if the user explicitly enabled it, clicks a choice — never Submit /
+ * Continue / Finish).
+ */
+(function (root) {
+  "use strict";
+  const EPAI = root.EPAI;
+
+  const state = {
+    settings: null,
+    panel: null,
+    speed: null,
+    quiz: null,
+    draft: null,
+    apiDraft: null,
+    answers: new Map(),
+    busy: false,
+    lastAnswer: null,
+    lastUrl: location.href,
+    quizLoading: false,
+    currentText: ""
+  };
+
+  const sleep = (ms) => new Promise(function (r) { setTimeout(r, ms); });
+
+  function shortModel(s) {
+    const m = String(s.model || "").trim();
+    if (!m) return "model";
+    return m.length > 26 ? m.slice(0, 25) + "…" : m;
+  }
+
+  function providerLabel(s) {
+    if (s.provider === "anthropic") return "Anthropic";
+    return "OpenAI-compatible";
+  }
+
+  function humanError(err) {
+    const msg = String((err && err.message) || err || "Unknown error");
+    if (/permission|CORS|NetworkError|Failed to fetch/i.test(msg)) {
+      return "Network/permission error — open Settings and grant this API host access. " + msg;
+    }
+    if (/401|403|invalid.*key|unauthor/i.test(msg)) return "API key rejected. Check Settings. " + msg;
+    if (/429/.test(msg)) return "Rate limited by the API. Wait a moment and retry.";
+    return msg.length > 220 ? msg.slice(0, 219) + "…" : msg;
+  }
+
+  function askPagehook(type, payload, timeout) {
+    return new Promise(function (resolve) {
+      const requestId = EPAI.uid("r");
+      let done = false;
+      const timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        window.removeEventListener("message", onMessage);
+        resolve(null);
+      }, timeout || 15000);
+      function onMessage(ev) {
+        if (ev.source && ev.source !== window) return;
+        const d = ev.data;
+        if (!d || d.source !== "epai-hook" || d.requestId !== requestId) return;
+        done = true;
+        clearTimeout(timer);
+        window.removeEventListener("message", onMessage);
+        resolve(d);
+      }
+      window.addEventListener("message", onMessage);
+      window.postMessage(Object.assign({ source: "epai-content", type: type, requestId: requestId }, payload || {}), "*");
+    });
+  }
+
+  async function injectPagehook() {
+    try {
+      const res = await browser.runtime.sendMessage({ type: "page.inject" });
+      return !!(res && res.ok);
+    } catch (err) {
+      return false;
+    }
+  }
+
+  async function loadQuiz() {
+    if (state.quizLoading) return;
+    if (!/\/assignments\//.test(location.pathname)) return;
+    state.quizLoading = true;
+    let payload = null;
+    let lastError = "";
+    for (let attempt = 0; attempt < 3 && !payload; attempt += 1) {
+      await injectPagehook();
+      const res = await askPagehook("fetch-quiz", {}, 15000);
+      if (res && res.ok && res.data) payload = res.data;
+      else if (res && res.error) lastError = res.error;
+      if (!payload) await sleep(800);
+    }
+    state.quizLoading = false;
+    if (!payload) {
+      if (lastError) state.panel.setStatus("Could not read the quiz list (" + lastError + "). Questions will still be read from the page.", "warn");
+      return;
+    }
+    const quiz = EPAI.normalizeQuiz(payload);
+    state.quiz = quiz;
+    state.panel.setQuiz(quiz);
+    updateMeta();
+    if (quiz.questions.length) {
+      state.panel.setStatus("Loaded " + quiz.questions.length + " question(s) from Edpuzzle.", "ok");
+    }
+  }
+
+  function updateMeta() {
+    const s = state.settings;
+    let meta = providerLabel(s) + " · " + shortModel(s);
+    if (state.quiz && state.quiz.questions.length) meta += " · " + state.quiz.questions.length + "Q";
+    state.panel.setMeta(meta);
+  }
+
+  function pickQuestion() {
+    const video = EPAI.frames.findVideo();
+    const time = video ? Number(video.currentTime) : null;
+    const draft = state.draft;
+    const apiQ = state.quiz && time != null ? EPAI.questionAt(state.quiz.questions, time, 6) : null;
+
+    let text = draft ? draft.text : "";
+    let options = draft ? draft.options.map(function (o) { return { text: o.text, el: o.el }; }) : [];
+
+    const apiTrustworthy = apiQ && (!text || EPAI.similarity(text, apiQ.text) >= 0.45);
+    if (apiTrustworthy) {
+      if (!text) text = apiQ.text;
+      if (apiQ.options.length) {
+        if (!options.length) {
+          options = apiQ.options.map(function (o) { return { text: o.text, el: null }; });
+        } else if (options.length === apiQ.options.length) {
+          options = apiQ.options.map(function (o, i) { return { text: o.text, el: options[i].el }; });
+        } else {
+          const els = EPAI.scrape.matchElements(apiQ.options.map(function (o) { return o.text; }),
+            draft ? draft.options : []);
+          options = apiQ.options.map(function (o, i) { return { text: o.text, el: els[i] || null }; });
+        }
+      }
+    }
+
+    if (!text && !options.length) return null;
+    const sig = draft ? draft.signature : "api:" + ((apiQ && (apiQ.id || EPAI.key(apiQ.text))) || EPAI.key(text));
+    return {
+      text: text,
+      options: options,
+      els: options.map(function (o) { return o.el; }),
+      time: time,
+      signature: sig,
+      apiQuestion: apiQ
+    };
+  }
+
+  function applyAnswer(q, answer, source) {
+    const labels = q.options.map(function (o) { return o.text; });
+    const highlighted = EPAI.scrape.highlight(q.els, answer.indices);
+    state.panel.showAnswer(answer, labels, highlighted ? "" : "answer shown here only");
+    state.lastAnswer = { text: q.text, answer: answer };
+    const low = answer.confidence != null && answer.confidence < 0.45;
+    state.panel.setStatus(
+      (low ? "Low confidence — double-check against the video. " : "Answer ready. ") +
+      "You decide what to submit." + (source === "cache" ? " (cached)" : ""),
+      low ? "warn" : "ok"
+    );
+    if (state.settings.autoClickChoice) {
+      const el = q.els[answer.indices[0]];
+      if (el) {
+        setTimeout(function () {
+          const ok = EPAI.scrape.clickElement(el);
+          state.panel.setStatus(ok ? "Selected the option in Edpuzzle (Submit was not pressed)." : "Could not click the option — pick it yourself.", ok ? "ok" : "warn");
+        }, 350);
+      }
+    }
+  }
+
+  /** Re-apply the current answer to freshly rendered option nodes. */
+  function refreshHighlight() {
+    if (!state.lastAnswer) return;
+    const q = pickQuestion();
+    if (!q) return;
+    const n = EPAI.scrape.highlight(q.els, state.lastAnswer.answer.indices);
+    state.panel.showAnswer(state.lastAnswer.answer, q.options.map(function (o) { return o.text; }), n ? "" : "answer shown here only");
+  }
+
+  async function solve(force) {
+    if (state.busy) return;
+    const q = pickQuestion();
+    if (!q) {
+      state.panel.setStatus("No question on screen yet. Wait for one to pop up, then press Solve now.", "warn");
+      return;
+    }
+    const settings = state.settings;
+    if (!settings.apiKey) {
+      state.panel.setStatus("No API key yet. Open Settings (gear icon) and add one.", "warn");
+      return;
+    }
+
+    const cached = state.answers.get(q.signature);
+    if (cached && !force) {
+      applyAnswer(q, cached, "cache");
+      return;
+    }
+
+    state.busy = true;
+    state.panel.setBusy(true, "Reading video…");
+    try {
+      const ctx = await EPAI.frames.context({
+        count: settings.frameCount,
+        span: settings.frameSpan,
+        screenshots: settings.useScreenshots
+      });
+      const when = ctx.time != null ? ctx.time : q.time;
+      const transcript = ctx.cues && ctx.cues.length ? EPAI.transcriptWindow(ctx.cues, when, 120, 10) : "";
+      const prompt = EPAI.buildPrompt({
+        title: state.quiz && state.quiz.title,
+        question: q.text,
+        options: q.options.map(function (o) { return o.text; }),
+        time: when,
+        transcript: transcript,
+        imageCount: ctx.frames.length
+      });
+
+      state.panel.setBusy(true, "Thinking…");
+      state.panel.setStatus("Sending " + ctx.frames.length + " frame(s) — " + ctx.note, "info");
+
+      let res;
+      try {
+        res = await browser.runtime.sendMessage({
+          type: "llm",
+          system: prompt.system,
+          text: prompt.user,
+          images: ctx.frames.map(function (f) { return f.url; })
+        });
+      } catch (err) {
+        throw new Error("Extension connection lost (reload the page). " + ((err && err.message) || ""));
+      }
+      if (!res || !res.ok) throw new Error((res && (res.error || res.code)) || "Request failed");
+
+      const parsed = EPAI.parseJsonLoose(res.text);
+      if (!parsed) throw new Error("Model did not return JSON: " + EPAI.truncate(res.text, 160));
+      const answer = EPAI.coerceAnswer(parsed, q.options.map(function (o) { return o.text; }));
+      if (!answer.indices.length && !answer.text) throw new Error("Model returned an empty answer.");
+
+      state.answers.set(q.signature, answer);
+      if (state.answers.size > 80) {
+        const first = state.answers.keys().next().value;
+        state.answers.delete(first);
+      }
+      applyAnswer(q, answer);
+    } catch (err) {
+      state.panel.setStatus(humanError(err), "error");
+    } finally {
+      state.busy = false;
+      state.panel.setBusy(false);
+    }
+  }
+
+  function showQuestion(draft) {
+    if (!draft) return;
+    state.draft = draft;
+    state.currentText = draft.text;
+    const video = EPAI.frames.findVideo();
+    const apiQ = state.quiz && video ? EPAI.questionAt(state.quiz.questions, video.currentTime, 6) : null;
+    if (apiQ) state.apiDraft = "api:" + (apiQ.id || EPAI.key(apiQ.text));
+    state.panel.setQuestion({
+      text: draft.text,
+      options: draft.options.map(function (o) { return { text: o.text }; }),
+      time: video ? Number(video.currentTime) : null,
+      from: "dom"
+    });
+    state.panel.setStatus(state.settings.autoSolve ? "Question detected — solving…" : "Question detected. Press Solve now.", "info");
+    if (state.settings.autoSolve && state.settings.apiKey) solve(false);
+  }
+
+  function showApiQuestion(apiQuestion, time) {
+    const els = EPAI.scrape.matchElements(apiQuestion.options.map(function (o) { return o.text; }),
+      state.draft && state.draft.options ? state.draft.options : []);
+    state.draft = {
+      text: apiQuestion.text,
+      options: apiQuestion.options.map(function (o, i) { return { text: o.text, el: els[i] || null }; }),
+      el: null,
+      signature: "api:" + (apiQuestion.id || EPAI.key(apiQuestion.text)),
+      score: 99
+    };
+    state.currentText = apiQuestion.text;
+    state.panel.setQuestion({
+      text: apiQuestion.text,
+      options: apiQuestion.options,
+      time: time,
+      from: "api"
+    });
+    if (state.settings.autoSolve && state.settings.apiKey) solve(false);
+  }
+
+  function watchDetection() {
+    EPAI.scrape.watch(function (draft) {
+      if (!state.settings.enabled) return;
+      if (!draft) {
+        state.draft = null;
+        return; // keep the last answer on screen until the next question
+      }
+      if (state.currentText && EPAI.similarity(state.currentText, draft.text) >= 0.8) {
+        // Same question, slightly different DOM snapshot: refresh elements only.
+        state.draft = draft;
+        const marked = draft.options.some(function (o) {
+          return o.el && o.el.classList && o.el.classList.contains("epai-picked");
+        });
+        if (!marked) refreshHighlight();
+        return;
+      }
+      showQuestion(draft);
+    });
+
+    setInterval(function () {
+      if (!state.settings.enabled || !state.lastAnswer) return;
+      let fresh = null;
+      try { fresh = EPAI.scrape.detect(); } catch (err) { fresh = null; }
+      if (!fresh) return;
+      if (EPAI.similarity(fresh.text, state.lastAnswer.text) < 0.8) return;
+      const marked = fresh.options.some(function (o) {
+        return o.el && o.el.classList && o.el.classList.contains("epai-picked");
+      });
+      if (marked) return;
+      // Edpuzzle re-rendered the overlay (React): put the outline back.
+      state.draft = fresh;
+      refreshHighlight();
+    }, 2000);
+
+    setInterval(function () {
+      if (!state.settings.enabled || !state.quiz || !state.quiz.questions.length) return;
+      const video = EPAI.frames.findVideo();
+      if (!video || !video.paused) return;
+      if (state.draft) return;
+      const q = EPAI.questionAt(state.quiz.questions, video.currentTime, 1.6);
+      if (!q) return;
+      const sig = "api:" + (q.id || EPAI.key(q.text));
+      if (state.apiDraft === sig) return;
+      state.apiDraft = sig;
+      showApiQuestion(q, video.currentTime);
+    }, 1200);
+  }
+
+  function watchUrl() {
+    setInterval(function () {
+      if (location.href === state.lastUrl) return;
+      state.lastUrl = location.href;
+      state.quiz = null;
+      state.draft = null;
+      state.apiDraft = null;
+      state.currentText = "";
+      state.lastAnswer = null;
+      state.answers.clear();
+      state.panel.setQuiz(null);
+      state.panel.clearQuestion();
+      loadQuiz();
+    }, 1500);
+  }
+
+  function bindKeys() {
+    window.addEventListener("keydown", function (ev) {
+      if (!ev.altKey || !ev.shiftKey) return;
+      const tag = (ev.target && ev.target.tagName) || "";
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return;
+      const key = ev.key;
+      if (key === "ArrowUp" || key === "ArrowRight") {
+        ev.preventDefault();
+        state.speed.setRate(state.speed.getState().rate + 0.25, { user: true });
+      } else if (key === "ArrowDown" || key === "ArrowLeft") {
+        ev.preventDefault();
+        state.speed.setRate(Math.max(0.25, state.speed.getState().rate - 0.25), { user: true });
+      } else if (key === "0") {
+        ev.preventDefault();
+        state.speed.setRate(1, { user: true });
+      } else if (key.toLowerCase() === "s") {
+        ev.preventDefault();
+        solve(true);
+      } else if (key.toLowerCase() === "h") {
+        ev.preventDefault();
+        state.panel.toggle();
+      }
+    }, true);
+  }
+
+  function applySettings(settings) {
+    const prev = state.settings;
+    state.settings = settings;
+    updateMeta();
+    EPAI.frames.configure({ width: settings.frameWidth, span: settings.frameSpan });
+    if (state.speed) {
+      state.speed.setLock(settings.lockRate !== false);
+      state.panel.setRate(state.speed.getState().rate);
+    }
+    if (!settings.enabled) {
+      state.panel.setStatus("Paused — enable from the toolbar icon.", "warn");
+      state.panel.setBusy(false);
+    } else if (prev && !prev.enabled) {
+      state.panel.setStatus("Ready.", "ok");
+      loadQuiz();
+    } else if (!settings.apiKey) {
+      state.panel.setStatus("Add an API key in Settings (gear icon) to enable answers.", "warn");
+    }
+  }
+
+  async function boot() {
+    state.settings = await EPAI.getSettings();
+    state.panel = EPAI.panel.mount(state.settings);
+    EPAI.frames.configure({ width: state.settings.frameWidth, span: state.settings.frameSpan });
+
+    state.panel.on("onSolve", function () { solve(true); });
+    state.panel.on("onRate", function (rate) {
+      state.speed.setRate(rate, { user: true });
+    });
+    state.panel.on("onSettings", function () {
+      browser.runtime.sendMessage({ type: "open.options" }).catch(function () {});
+    });
+
+    state.speed = EPAI.speed.init(state.settings, function (snapshot) {
+      state.panel.setRate(snapshot.rate);
+    });
+    state.panel.setRate(state.speed.getState().rate);
+
+    updateMeta();
+    if (!state.settings.apiKey) {
+      state.panel.setStatus("Add an API key in Settings (gear icon) to enable answers.", "warn");
+    } else {
+      state.panel.setStatus("Ready. Play the video and questions will be solved as they appear.", "info");
+    }
+
+    bindKeys();
+    watchDetection();
+    watchUrl();
+
+    EPAI.onSettingsChanged(applySettings);
+
+    browser.runtime.onMessage.addListener(function (msg) {
+      if (!msg) return;
+      if (msg.type === "epai:toggle-panel") state.panel.toggle();
+    });
+
+    if (state.settings.enabled) loadQuiz();
+  }
+
+  boot().catch(function (err) {
+    // Last-resort: never break the page.
+    console.warn("[Edpuzzle AI] boot failed", err);
+  });
+
+  root.__EPAI_MAIN__ = state;
+})(typeof globalThis !== "undefined" ? globalThis : window);

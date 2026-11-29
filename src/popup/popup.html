@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Edpuzzle AI</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="mark">AI</div>
+    <div class="who">
+      <strong>Edpuzzle AI</strong>
+      <small id="meta">not configured</small>
+    </div>
+    <span id="dot" class="dot"></span>
+  </header>
+
+  <div class="content">
+    <label class="switch">
+      <input id="enabled" type="checkbox">
+      <span class="track"><span class="knob"></span></span>
+      <span class="txt">Assistant enabled</span>
+    </label>
+
+    <div class="row">
+      <button id="togglePanel" class="btn">Show / hide panel</button>
+      <button id="settings" class="btn ghost">Settings</button>
+    </div>
+
+    <p id="status" class="status">Open an Edpuzzle assignment to use it.</p>
+  </div>
+
+  <footer>
+    <span>Never submits for you.</span>
+    <span class="kbd">Alt+Shift+S solve</span>
+  </footer>
+
+  <script src="../settings.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
