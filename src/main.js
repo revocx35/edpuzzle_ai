@@ -482,6 +482,10 @@
     watchDetection();
     watchUrl();
 
+    // Make sure the speed client/hook reached every frame, including the player
+    // iframe, regardless of content-script matching.
+    browser.runtime.sendMessage({ type: "speed.inject" }).catch(function () {});
+
     EPAI.onSettingsChanged(applySettings);
 
     browser.runtime.onMessage.addListener(function (msg) {

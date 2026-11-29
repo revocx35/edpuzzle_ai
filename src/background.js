@@ -275,6 +275,27 @@ async function handle(msg, sender) {
       }
     }
 
+    case "speed.inject": {
+      // Belt and braces: push the speed client + hook into every frame the
+      // extension may touch, even if a content-script match missed the player
+      // iframe. Both files guard against running twice.
+      if (!sender.tab) return fail("tab", "No tab context.");
+      try {
+        await api.scripting.executeScript({
+          target: { tabId: sender.tab.id, allFrames: true },
+          files: ["src/speedclient.js"]
+        });
+        await api.scripting.executeScript({
+          target: { tabId: sender.tab.id, allFrames: true },
+          files: ["src/speedhook.js"],
+          world: "MAIN"
+        });
+        return ok({ injected: true });
+      } catch (err) {
+        return fail("inject", String((err && err.message) || err));
+      }
+    }
+
     case "open.options":
       await api.runtime.openOptionsPage();
       return ok({});

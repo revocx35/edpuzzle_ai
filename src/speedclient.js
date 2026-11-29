@@ -12,6 +12,8 @@
  */
 (() => {
   "use strict";
+  if (window.__EPAI_SPEED_CLIENT__) return;
+  window.__EPAI_SPEED_CLIENT__ = true;
   const CONFIG_EVENT = "epai:speed-config";
   const READY_EVENT = "epai:speed-ready";
   const DEFAULT = { active: false, speed: 1, lock: true };
