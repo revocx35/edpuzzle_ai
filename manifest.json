@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Edpuzzle AI Assistant",
   "short_name": "Edpuzzle AI",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "AI answer suggestions built from the video, plus playback speed control. You review and submit; the extension never submits for you.",
   "browser_specific_settings": {
     "gecko": {

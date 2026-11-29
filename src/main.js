@@ -444,6 +444,23 @@
     state.panel.on("onSolve", function () { solve(true); });
     state.panel.on("onRate", function (rate) {
       state.speed.setRate(rate, { user: true });
+      if (rate <= 1) {
+        state.panel.setStatus("Speed back to 1×.", "info");
+        return;
+      }
+      if (EPAI.frames.findVideo()) {
+        state.panel.setStatus("Speed " + rate + "× applied.", "ok");
+        return;
+      }
+      state.panel.setStatus("Speed " + rate + "× sent to the player…", "info");
+      setTimeout(function () {
+        const ack = EPAI.frames.speedAck();
+        if (ack && ack.at && Date.now() - ack.at < 4000) {
+          state.panel.setStatus("Player confirmed " + ack.speed + "×.", "ok");
+        } else {
+          state.panel.setStatus("Speed set, but the player did not confirm — reload the tab once.", "warn");
+        }
+      }, 1800);
     });
     state.panel.on("onSettings", function () {
       browser.runtime.sendMessage({ type: "open.options" }).catch(function () {});

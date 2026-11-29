@@ -1,6 +1,6 @@
 {
   "name": "edpuzzle-ai",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "Firefox extension: video-aware AI answer suggestions and speed control for Edpuzzle.",
   "scripts": {

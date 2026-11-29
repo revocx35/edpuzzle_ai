@@ -147,10 +147,17 @@
    */
   const embedState = { time: null, paused: null, rate: null, at: 0 };
   const pendingReplies = new Map();
+  const speedAck = { speed: null, at: 0 };
 
   window.addEventListener("message", function (ev) {
     const d = ev.data;
-    if (!d || d.source !== "epai-embed") return;
+    if (!d) return;
+    if (d.source === "epai-speed" && d.type === "applied") {
+      speedAck.speed = Number(d.speed) || null;
+      speedAck.at = Date.now();
+      return;
+    }
+    if (d.source !== "epai-embed") return;
     if (d.type === "tick") {
       embedState.time = Number(d.time) || 0;
       embedState.paused = !!d.paused;
@@ -362,6 +369,7 @@
     trackCues: trackCues,
     configure: configure,
     status: status,
+    speedAck: function () { return { speed: speedAck.speed, at: speedAck.at }; },
     _state: state
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);

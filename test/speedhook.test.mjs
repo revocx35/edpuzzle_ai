@@ -88,3 +88,31 @@ test("speed 1 never intercepts", () => {
     window.close();
   }
 });
+
+test("speedclient applies the stored speed directly, without the hook", async () => {
+  const clientSrc = fs.readFileSync(path.join(dir, "..", "src", "speedclient.js"), "utf8");
+  const dom = new JSDOM("<!doctype html><body><video></video></body>", {
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    url: "https://www.youtubeeducation.com/embed/abc"
+  });
+  const { window } = dom;
+  const video = window.document.querySelector("video");
+  let listener = null;
+  window.browser = {
+    storage: {
+      local: { get: async () => ({ speed: { active: true, speed: 3, lock: true } }) },
+      onChanged: { addListener: (fn) => { listener = fn; } }
+    }
+  };
+  window.eval(clientSrc);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(video.playbackRate, 3, "initial stored speed applied");
+
+  listener({ speed: { newValue: { active: true, speed: 5, lock: true } } }, "local");
+  assert.equal(video.playbackRate, 5, "storage change applied");
+
+  listener({ speed: { newValue: { active: false, speed: 1, lock: true } } }, "local");
+  assert.equal(video.playbackRate, 1, "released back to 1x");
+  window.close();
+});
