@@ -348,16 +348,217 @@
   function clickElement(el) {
     if (!el) return false;
     try {
-      el.scrollIntoView({ block: "center" });
-      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center" });
+      // PointerEvent is missing in some embedded webviews and in jsdom; the
+      // mouse events plus el.click() still drive React's handlers.
+      const Pointer = typeof PointerEvent === "function" ? PointerEvent : null;
+      if (Pointer) el.dispatchEvent(new Pointer("pointerdown", { bubbles: true }));
       el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-      el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      if (Pointer) el.dispatchEvent(new Pointer("pointerup", { bubbles: true }));
       el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
       el.click();
       return true;
     } catch (err) {
       return false;
     }
+  }
+
+  /* ------------------------------------------------------------- auto actions */
+
+  const ACTION_SELECTOR = 'button,[role="button"],a,input[type="submit"],input[type="button"]';
+  const TEXT_INPUT_SELECTOR = 'textarea,input[type="text"],input:not([type]),[contenteditable="true"],[role="textbox"]';
+
+  function actionLabel(el) {
+    if (!el) return "";
+    if (el.tagName === "INPUT") return EPAI.norm(el.value);
+    return EPAI.norm(el.innerText != null ? el.innerText : el.textContent);
+  }
+
+  /**
+   * A button is unusable when it is disabled or the page hides it from the
+   * pointer. Opacity is deliberately not checked: an empty computed opacity is
+   * opaque, and Edpuzzle fades buttons it is still enabling.
+   */
+  function isEnabled(el) {
+    if (!el) return false;
+    try {
+      if (el.disabled === true) return false;
+      if (el.getAttribute("aria-disabled") === "true") return false;
+      if (el.getAttribute("disabled") != null) return false;
+      const cs = getComputedStyle(el);
+      if (cs && cs.pointerEvents === "none") return false;
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /** Every classified button in a container, whether enabled or not. */
+  function collectActions(container) {
+    if (!container || !container.querySelectorAll) return [];
+    const out = [];
+    for (const el of container.querySelectorAll(ACTION_SELECTOR)) {
+      if (el.closest && el.closest("#epai-root")) continue;
+      if (!isVisible(el)) continue;
+      const label = actionLabel(el);
+      const kind = EPAI.classifyAction(label);
+      if (!kind) continue;
+      out.push({ el: el, label: label, kind: kind, enabled: isEnabled(el) });
+    }
+    return out;
+  }
+
+  /**
+   * The question card is often the smallest node that holds the prompt and the
+   * options only, with the Submit row as a sibling. Search the card first, then
+   * a few ancestors, and stop at the nearest scope that has a matching button.
+   */
+  function actionScopes(card, depth) {
+    const max = Math.max(1, Number(depth) || 4);
+    const scopes = [];
+    let node = card;
+    for (let i = 0; node && i < max; i += 1) {
+      scopes.push(node);
+      node = node.parentElement;
+      if (!node || node === document.body) break;
+    }
+    return scopes;
+  }
+
+  /**
+   * Find a submit / advance / retry button near the card.
+   * @param {Element} card
+   * @param {string} kind
+   * @param {{enabledOnly?: boolean, depth?: number}} [opts]
+   */
+  function findAction(card, kind, opts) {
+    if (!card) return null;
+    const enabledOnly = !(opts && opts.enabledOnly === false);
+    const scopes = actionScopes(card, opts && opts.depth);
+    for (const scope of scopes) {
+      const matches = collectActions(scope).filter(function (a) { return a.kind === kind; });
+      if (!matches.length) continue;
+      const ready = matches.find(function (a) { return a.enabled; });
+      if (ready) return ready;
+      if (!enabledOnly) return matches[0];
+    }
+    return null;
+  }
+
+  /** True when an option looks chosen (aria state, nested input or class). */
+  function isSelected(el) {
+    if (!el) return false;
+    try {
+      const input = el.matches && el.matches("input")
+        ? el
+        : el.querySelector('input[type="radio"],input[type="checkbox"]');
+      if (input && input.checked) return true;
+    } catch (err) { /* ignore */ }
+    try {
+      for (const attr of ["aria-checked", "aria-selected", "aria-pressed", "data-state"]) {
+        const v = String(el.getAttribute(attr) || "").toLowerCase();
+        if (v === "true" || v === "checked" || v === "selected" || v === "on" || v === "active") return true;
+      }
+      // Edpuzzle's own class tokens only. Our highlight adds "epai-picked";
+      // treating that as a selection made auto mode skip the option click.
+      const marked = function (node) {
+        if (!node) return false;
+        const cls = typeof node.className === "string" ? node.className : "";
+        return cls.toLowerCase().split(/\s+/).filter(function (t) {
+          return t && t.indexOf("epai-") !== 0;
+        }).some(function (t) {
+          return t === "selected" || t === "checked" || t === "active" ||
+            t === "picked" || t === "chosen" ||
+            /[-_](selected|checked|active|picked|chosen)$/.test(t);
+        });
+      };
+      if (marked(el)) return true;
+      if (el.parentElement && marked(el.parentElement)) return true;
+    } catch (err) { /* ignore */ }
+    return false;
+  }
+
+  /** Visible free-response input inside (or just above) the card. */
+  function findTextInput(card) {
+    if (!card) return null;
+    for (const scope of actionScopes(card)) {
+      for (const el of scope.querySelectorAll(TEXT_INPUT_SELECTOR)) {
+        if (el.closest && el.closest("#epai-root")) continue;
+        if (el.type === "hidden") continue;
+        if (!isVisible(el)) continue;
+        const r = el.getBoundingClientRect();
+        if (!r || r.height < 18) continue;
+        return el;
+      }
+    }
+    return null;
+  }
+
+  /** Write into a React-controlled field so the framework sees the change. */
+  function setTextValue(el, text) {
+    if (!el) return false;
+    const value = String(text == null ? "" : text);
+    try {
+      el.focus();
+      if (el.isContentEditable) {
+        el.textContent = value;
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, data: value }));
+      } else {
+        const proto = el.tagName === "TEXTAREA"
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+        const desc = Object.getOwnPropertyDescriptor(proto, "value");
+        if (desc && desc.set) desc.set.call(el, value);
+        else el.value = value;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      el.blur();
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function readTextValue(el) {
+    if (!el) return "";
+    if (el.isContentEditable) return EPAI.norm(el.textContent);
+    return String(el.value == null ? "" : el.value);
+  }
+
+  /**
+   * Feedback line after a submit ("Correct!", "Not quite. …"). Buttons are
+   * skipped so a "Try again" label is not mistaken for the verdict.
+   */
+  function findFeedback() {
+    const nodes = document.querySelectorAll("div,span,p,h1,h2,h3,h4,h5,strong,label");
+    for (const el of nodes) {
+      if (el.closest && el.closest("#epai-root")) continue;
+      if (el.closest && el.closest(ACTION_SELECTOR)) continue;
+      const t = textOf(el);
+      if (!t || t.length > 90) continue;
+      const kind = EPAI.classifyFeedback(t);
+      if (!kind) continue;
+      if (!isVisible(el)) continue;
+      return { kind: kind, text: t, el: el };
+    }
+    return null;
+  }
+
+  /** Finish / turn-in button on the assignment-complete screen. */
+  function findDocumentAction(kind) {
+    const want = kind || "finish";
+    const nodes = document.querySelectorAll(ACTION_SELECTOR);
+    for (const el of nodes) {
+      if (el.closest && el.closest("#epai-root")) continue;
+      if (!isVisible(el)) continue;
+      const label = actionLabel(el);
+      const cls = EPAI.classifyFinish(label);
+      if (cls !== want) continue;
+      if (!isEnabled(el)) continue;
+      return { el: el, label: label, kind: cls };
+    }
+    return null;
   }
 
   /**
@@ -459,6 +660,16 @@
     matchElements: matchElements,
     matchOptionElements: matchOptionElements,
     clickElement: clickElement,
+    findAction: findAction,
+    collectActions: collectActions,
+    isSelected: isSelected,
+    isEnabled: isEnabled,
+    findTextInput: findTextInput,
+    setTextValue: setTextValue,
+    readTextValue: readTextValue,
+    findFeedback: findFeedback,
+    findDocumentAction: findDocumentAction,
+    actionLabel: actionLabel,
     isVisible: isVisible,
     _collectCandidates: collectCandidates
   };

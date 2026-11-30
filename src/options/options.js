@@ -23,6 +23,13 @@ const fields = {
   model: $("model"),
   maxTokens: $("maxTokens"),
   temperature: $("temperature"),
+  autoMode: $("autoMode"),
+  autoSubmit: $("autoSubmit"),
+  autoAdvance: $("autoAdvance"),
+  autoFinish: $("autoFinish"),
+  autoFill: $("autoFill"),
+  autoSubmitDelay: $("autoSubmitDelay"),
+  autoAttempts: $("autoAttempts"),
   autoSolve: $("autoSolve"),
   autoClickChoice: $("autoClickChoice"),
   frameCount: $("frameCount"),
@@ -44,6 +51,13 @@ function populate(settings) {
   fields.maxTokens.value = settings.maxTokens;
   fields.temperature.value = settings.temperature;
   fields.autoSolve.checked = settings.autoSolve !== false;
+  fields.autoMode.checked = settings.autoMode === true;
+  fields.autoSubmit.checked = settings.autoSubmit !== false;
+  fields.autoAdvance.checked = settings.autoAdvance !== false;
+  fields.autoFinish.checked = settings.autoFinish !== false;
+  fields.autoFill.checked = settings.autoFill !== false;
+  fields.autoSubmitDelay.value = settings.autoSubmitDelay;
+  fields.autoAttempts.value = settings.autoAttempts;
   fields.autoClickChoice.checked = settings.autoClickChoice === true;
   fields.frameCount.value = settings.frameCount;
   fields.frameSpan.value = settings.frameSpan;
@@ -71,6 +85,13 @@ function collect() {
     maxTokens: Math.round(num(fields.maxTokens, 700, 64, 4000)),
     temperature: num(fields.temperature, 0.2, 0, 1),
     autoSolve: fields.autoSolve.checked,
+    autoMode: fields.autoMode.checked,
+    autoSubmit: fields.autoSubmit.checked,
+    autoAdvance: fields.autoAdvance.checked,
+    autoFinish: fields.autoFinish.checked,
+    autoFill: fields.autoFill.checked,
+    autoSubmitDelay: Math.round(num(fields.autoSubmitDelay, 600, 0, 5000)),
+    autoAttempts: Math.round(num(fields.autoAttempts, 1, 1, 3)),
     autoClickChoice: fields.autoClickChoice.checked,
     frameCount: Math.round(num(fields.frameCount, 3, 0, 6)),
     frameSpan: Math.round(num(fields.frameSpan, 60, 10, 300)),

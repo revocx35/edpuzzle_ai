@@ -1,9 +1,10 @@
 /*
  * main.js — wires the panel, speed control, Edpuzzle page hook and the AI call.
  *
- * Ground rule: this file never submits anything. It highlights choices in the
- * page (and, if the user explicitly enabled it, clicks a choice — never Submit /
- * Continue / Finish).
+ * Ground rule: the solve path itself never submits anything. It highlights
+ * choices in the page (and, if the user explicitly enabled it, clicks a choice).
+ * Submitting and advancing lives in auto.js and only runs when the user turns
+ * auto mode on.
  */
 (function (root) {
   "use strict";
@@ -13,6 +14,7 @@
     settings: null,
     panel: null,
     speed: null,
+    auto: null,
     quiz: null,
     draft: null,
     apiDraft: null,
@@ -156,14 +158,29 @@
   function applyAnswer(q, answer, source) {
     const labels = q.options.map(function (o) { return o.text; });
     const highlighted = EPAI.scrape.highlight(q.els, answer.indices);
-    state.panel.showAnswer(answer, labels, highlighted ? "" : "answer shown here only");
+    const auto = !!(state.settings.autoMode && state.auto);
+    state.panel.showAnswer(answer, labels, auto
+      ? "Auto mode: selecting and submitting this answer"
+      : (highlighted ? "" : "answer shown here only"));
     state.lastAnswer = { text: q.text, answer: answer };
     const low = answer.confidence != null && answer.confidence < 0.45;
     state.panel.setStatus(
       (low ? "Low confidence — double-check against the video. " : "Answer ready. ") +
-      "You decide what to submit." + (source === "cache" ? " (cached)" : ""),
+      (auto ? "Auto mode is handling it." : "You decide what to submit.") +
+      (source === "cache" ? " (cached)" : ""),
       low ? "warn" : "ok"
     );
+
+    if (auto) {
+      state.auto.offer({
+        signature: q.signature,
+        text: q.text,
+        options: q.options,
+        answer: answer,
+        card: currentCard()
+      });
+      return;
+    }
     if (state.settings.autoClickChoice) {
       const el = q.els[answer.indices[0]];
       if (el) {
@@ -173,6 +190,33 @@
         }, 350);
       }
     }
+  }
+
+  /** The DOM node the current draft was read from, for auto mode's scope. */
+  function currentCard() {
+    return (state.draft && state.draft.el) || null;
+  }
+
+  function autoProgressLine() {
+    const s = state.auto ? state.auto.stats : { answered: 0, submitted: 0, finished: false };
+    const total = state.quiz && state.quiz.questions.length ? "/" + state.quiz.questions.length : "";
+    return "On · " + s.answered + total + " answered · " + s.submitted + " submitted" +
+      (s.finished ? " · finished" : "");
+  }
+
+  /**
+   * Only let auto mode press Finish when the run is really over: every question
+   * from the API has been handled, or the video ended. With no quiz data we
+   * never press it.
+   */
+  function canFinish() {
+    if (!state.settings || !state.settings.autoFinish) return false;
+    const answered = state.auto ? state.auto.stats.answered : 0;
+    const total = state.quiz && state.quiz.questions.length ? state.quiz.questions.length : 0;
+    const video = EPAI.frames.findVideo();
+    const ended = !!(video && video.ended);
+    if (total) return answered >= total || ended;
+    return ended;
   }
 
   /** Re-apply the current answer to freshly rendered option nodes. */
@@ -270,8 +314,8 @@
       time: video ? Number(video.currentTime) : null,
       from: "dom"
     });
-    state.panel.setStatus(state.settings.autoSolve ? "Question detected — solving…" : "Question detected. Press Solve now.", "info");
-    if (state.settings.autoSolve && state.settings.apiKey) solve(false);
+    state.panel.setStatus(state.settings.autoSolve || state.settings.autoMode ? "Question detected — solving…" : "Question detected. Press Solve now.", "info");
+    if ((state.settings.autoSolve || state.settings.autoMode) && state.settings.apiKey) solve(false);
   }
 
   function showApiQuestion(apiQuestion, time, preFound) {
@@ -311,7 +355,7 @@
       time: time,
       from: "api"
     });
-    if (state.settings.autoSolve && state.settings.apiKey) solve(false);
+    if ((state.settings.autoSolve || state.settings.autoMode) && state.settings.apiKey) solve(false);
   }
 
   function watchDetection() {
@@ -327,14 +371,14 @@
         const marked = draft.options.some(function (o) {
           return o.el && o.el.classList && o.el.classList.contains("epai-picked");
         });
-        if (!marked) refreshHighlight();
+        if (!marked && !state.settings.autoMode) refreshHighlight();
         return;
       }
       showQuestion(draft);
     });
 
     setInterval(function () {
-      if (!state.settings.enabled || !state.lastAnswer) return;
+      if (!state.settings.enabled || !state.lastAnswer || state.settings.autoMode) return;
       let fresh = null;
       try { fresh = EPAI.scrape.detect(); } catch (err) { fresh = null; }
       if (!fresh && state.draft && state.draft.options && state.draft.options.length) {
@@ -411,6 +455,10 @@
       state.currentText = "";
       state.lastAnswer = null;
       state.answers.clear();
+      if (state.auto) {
+        state.auto.clear();
+        if (state.settings.autoMode) state.auto.start();
+      }
       state.panel.setQuiz(null);
       state.panel.clearQuestion();
       loadQuiz();
@@ -451,6 +499,27 @@
       state.speed.setLock(settings.lockRate !== false);
       state.panel.setRate(state.speed.getState().rate);
     }
+    if (state.auto) {
+      state.panel.setAuto(!!settings.autoMode, settings.autoMode ? autoProgressLine() : "");
+      if (settings.autoMode) {
+        state.auto.start();
+        if (state.lastAnswer) {
+          const q = pickQuestion();
+          if (q) {
+            state.auto.offer({
+              signature: q.signature,
+              text: q.text,
+              options: q.options,
+              answer: state.lastAnswer.answer,
+              card: currentCard()
+            });
+          }
+        }
+      } else {
+        state.auto.clear();
+        state.auto.stop();
+      }
+    }
     if (!settings.enabled) {
       state.panel.setStatus("Paused — enable from the toolbar icon.", "warn");
       state.panel.setBusy(false);
@@ -466,6 +535,18 @@
     state.settings = await EPAI.getSettings();
     state.panel = EPAI.panel.mount(state.settings);
     EPAI.frames.configure({ width: state.settings.frameWidth, span: state.settings.frameSpan });
+
+    state.auto = EPAI.auto.create({
+      getSettings: function () { return state.settings; },
+      canFinish: canFinish,
+      onEvent: function (ev) {
+        if (!ev) return;
+        state.panel.setStatus(ev.message, ev.level);
+        if (state.settings.autoMode) state.panel.setAuto(true, autoProgressLine());
+      }
+    });
+    state.panel.setAuto(!!state.settings.autoMode, state.settings.autoMode ? autoProgressLine() : "");
+    if (state.settings.autoMode) state.auto.start();
 
     state.panel.on("onSolve", function () { solve(true); });
     state.panel.on("onRate", function (rate) {
@@ -490,6 +571,17 @@
     });
     state.panel.on("onSettings", function () {
       browser.runtime.sendMessage({ type: "open.options" }).catch(function () {});
+    });
+    state.panel.on("onAuto", function (on) {
+      EPAI.saveSettings({ autoMode: !!on }).then(function (next) {
+        state.panel.setStatus(on
+          ? "Auto mode on — it selects, submits and continues by itself."
+          : "Auto mode off — answers are only suggested.",
+        on ? "ok" : "info");
+        applySettings(next);
+      }).catch(function (err) {
+        state.panel.setStatus("Could not save auto mode: " + humanError(err), "error");
+      });
     });
 
     state.speed = EPAI.speed.init(state.settings, function (snapshot) {

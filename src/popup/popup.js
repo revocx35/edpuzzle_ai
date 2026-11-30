@@ -24,6 +24,7 @@ function hostOf(url) {
 async function refresh() {
   const settings = await EPAI.getSettings();
   $("enabled").checked = settings.enabled !== false;
+  $("autoMode").checked = settings.autoMode === true;
   $("meta").textContent = shortModel(settings);
   $("meta").title = settings.baseUrl || "";
   $("dot").className = "dot" + (settings.enabled !== false ? " on" : "");
@@ -51,6 +52,15 @@ async function refresh() {
 
 $("enabled").addEventListener("change", async function () {
   await EPAI.saveSettings({ enabled: $("enabled").checked });
+  refresh();
+});
+
+$("autoMode").addEventListener("change", async function () {
+  await EPAI.saveSettings({ autoMode: $("autoMode").checked });
+  $("status").textContent = $("autoMode").checked
+    ? "Auto mode on. Questions will be answered, submitted and continued without you."
+    : "Auto mode off. Answers are only suggested.";
+  $("status").className = "status" + ($("autoMode").checked ? " ok" : "");
   refresh();
 });
 

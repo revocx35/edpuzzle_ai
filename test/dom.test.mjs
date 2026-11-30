@@ -178,7 +178,7 @@ test("detects, solves and highlights an Edpuzzle question without submitting", a
   doc.querySelector(".submit").addEventListener("click", () => { submitClicks += 1; });
   doc.querySelectorAll(".choice").forEach((b) => b.addEventListener("click", () => { choiceClicks += 1; }));
 
-  const scripts = ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "main.js", "speedhook.js", "speedclient.js"];
+  const scripts = ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "auto.js", "main.js", "speedhook.js", "speedclient.js"];
   const nativeGetRate = Object.getOwnPropertyDescriptor(window.HTMLMediaElement.prototype, "playbackRate").get;
   for (const name of scripts) window.eval(src(name));
 
@@ -264,7 +264,7 @@ test("no question overlay means no model call", async (t) => {
     window.postMessage({ source: "epai-hook", type: "quiz", requestId: d.requestId, ok: true, data: { title: "T", questions: [] } }, "*");
   });
 
-  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "main.js"]) {
+  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "auto.js", "main.js"]) {
     window.eval(src(name));
   }
   await sleep(1600);
@@ -359,7 +359,7 @@ test("solves a hashed-class question card when the video is in an iframe", async
     }, "*");
   });
 
-  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "main.js"]) {
+  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "auto.js", "main.js"]) {
     window.eval(src(name));
   }
 
@@ -437,7 +437,7 @@ test("detects the sidebar question card by its type label", async (t) => {
     window.postMessage({ source: "epai-hook", type: "quiz", requestId: d.requestId, ok: true, data: { title: "Work", questions: [] } }, "*");
   });
 
-  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "main.js"]) {
+  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "auto.js", "main.js"]) {
     window.eval(src(name));
   }
   await sleep(2200);
@@ -527,7 +527,7 @@ test("moves to the second question when two share a timestamp", async (t) => {
     }, "*");
   });
 
-  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "main.js"]) {
+  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "auto.js", "main.js"]) {
     window.eval(src(name));
   }
   window.EPAI.frames.context = async () => ({ frames: [], cues: [], time: 105, source: "none", note: "test" });
@@ -549,4 +549,102 @@ test("moves to the second question when two share a timestamp", async (t) => {
   assert.equal(shadow.querySelectorAll(".opt").length, 3);
   assert.equal(llmBodies.length, 2, "one model call per question");
   assert.match(doc.querySelector(".o1").style.outline, /3px/);
+});
+
+test("auto mode drives a real card end to end: select, submit, no Submit before a choice", async (t) => {
+  // Same fake overlay as the first test, but with auto mode on. This exercises
+  // the real wiring: detection -> solve -> auto.offer -> click(choice) ->
+  // click(Submit), including the disabled-Submit wait.
+  const dom = new JSDOM(PAGE, {
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    url: "https://edpuzzle.com/assignments/abc123/watch"
+  });
+  const { window } = dom;
+  t.after(() => window.close());
+  const doc = window.document;
+
+  window.Element.prototype.getBoundingClientRect = function () {
+    return { width: 400, height: 120, top: 10, left: 10, right: 410, bottom: 130, x: 10, y: 10 };
+  };
+
+  const video = doc.getElementById("vid");
+  Object.defineProperties(video, {
+    readyState: { value: 4, configurable: true },
+    videoWidth: { value: 1280, configurable: true },
+    videoHeight: { value: 720, configurable: true },
+    paused: { value: true, writable: true, configurable: true },
+    currentTime: { value: 12, writable: true, configurable: true },
+    duration: { value: 300, configurable: true }
+  });
+
+  const order = [];
+  const submit = doc.querySelector(".submit");
+  const choices = Array.from(doc.querySelectorAll(".choice"));
+  submit.disabled = true;
+  choices.forEach((btn, i) => btn.addEventListener("click", () => {
+    order.push("choice:" + i);
+    choices.forEach((c) => c.setAttribute("aria-pressed", "false"));
+    btn.setAttribute("aria-pressed", "true");
+    submit.disabled = false;
+  }));
+  submit.addEventListener("click", () => { order.push("submit"); });
+
+  const settings = {
+    enabled: true, provider: "openai", baseUrl: "https://api.openai.com/v1", apiKey: "test-key",
+    model: "gpt-4o-mini", maxTokens: 700, temperature: 0.2,
+    autoSolve: true, autoClickChoice: false,
+    autoMode: true, autoSubmit: true, autoAdvance: true, autoFinish: false, autoFill: true,
+    autoSubmitDelay: 0, autoAttempts: 1,
+    frameCount: 0, frameSpan: 60, frameWidth: 640, useScreenshots: false,
+    defaultRate: 1, lockRate: true, keepPanel: true
+  };
+
+  window.browser = makeBrowser(settings, async (msg) => {
+    if (msg.type === "llm") {
+      return { ok: true, text: JSON.stringify({
+        answer_indices: [1], answer_text: "Respiration",
+        explanation: "The clip compares the two processes.", confidence: 0.7
+      }) };
+    }
+    if (msg.type === "page.inject") return { ok: true };
+    if (msg.type === "frames.get") return { ok: false };
+    if (msg.type === "capture") return { ok: false };
+    return { ok: true };
+  });
+
+  window.addEventListener("message", (ev) => {
+    const d = ev.data;
+    if (!d || d.source !== "epai-content" || d.type !== "fetch-quiz") return;
+    window.postMessage({
+      source: "epai-hook", type: "quiz", requestId: d.requestId, ok: true,
+      data: {
+        title: "Cell energy",
+        questions: [{
+          _id: "q1", time: 12, type: "multiple-choice",
+          body: [{ text: "What is the main idea of the clip?" }],
+          choices: [
+            { _id: "c1", body: [{ text: "Photosynthesis" }] },
+            { _id: "c2", body: [{ text: "Respiration" }] },
+            { _id: "c3", body: [{ text: "Diffusion" }] }
+          ]
+        }]
+      }
+    }, "*");
+  });
+
+  for (const name of ["settings.js", "shared.js", "scrape.js", "frames.js", "speed.js", "panel.js", "auto.js", "main.js"]) {
+    window.eval(src(name));
+  }
+  window.EPAI.frames.context = async () => ({ frames: [], cues: [], time: 12, source: "none", note: "test" });
+
+  await sleep(4200);
+
+  assert.deepEqual(order.slice(0, 2), ["choice:1", "submit"],
+    "the model's option is clicked first and Submit only afterwards");
+  assert.equal(order.filter((x) => x === "submit").length, 1, "Submit is pressed exactly once");
+  assert.equal(window.__EPAI_MAIN__.auto.stats.submitted, 1);
+  const shadow = doc.getElementById("epai-root").shadowRoot;
+  assert.equal(shadow.querySelector('[data-act="auto"]').getAttribute("aria-checked"), "true",
+    "the panel shows auto mode as on");
 });

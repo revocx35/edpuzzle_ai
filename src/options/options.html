@@ -12,7 +12,7 @@
       <div class="mark">AI</div>
       <div>
         <h1>Edpuzzle AI</h1>
-        <p class="sub">Video-aware answer suggestions and playback speed control. Nothing is ever submitted for you.</p>
+        <p class="sub">Video-aware answer suggestions and playback speed control, with an opt-in auto mode that can submit and finish for you.</p>
       </div>
     </header>
 
@@ -86,6 +86,45 @@
     </section>
 
     <section class="card">
+      <h2>Auto mode</h2>
+      <p class="hint">Auto mode answers each question, presses Submit, clicks Continue and presses Finish at the end — a full run without manual input. It acts as you inside Edpuzzle, so attempts are recorded and the grade is real. It is off by default; leave it off if you need to review every answer.</p>
+
+      <div class="check">
+        <input id="autoMode" type="checkbox">
+        <label for="autoMode"><strong>Enable auto mode</strong> — submit answers and finish the assignment by itself</label>
+      </div>
+
+      <div class="check">
+        <input id="autoSubmit" type="checkbox">
+        <label for="autoSubmit">Press Submit / Check on each question</label>
+      </div>
+      <div class="check">
+        <input id="autoAdvance" type="checkbox">
+        <label for="autoAdvance">Press Continue / Next question after each answer</label>
+      </div>
+      <div class="check">
+        <input id="autoFinish" type="checkbox">
+        <label for="autoFinish">Press Finish on the completion screen once every question is done</label>
+      </div>
+      <div class="check">
+        <input id="autoFill" type="checkbox">
+        <label for="autoFill">Type the answer into free-response boxes</label>
+      </div>
+
+      <div class="grid two">
+        <label class="field">
+          <span>Pause before Submit (ms)</span>
+          <input id="autoSubmitDelay" type="number" min="0" max="5000" step="100">
+        </label>
+        <label class="field">
+          <span>Tries per question</span>
+          <input id="autoAttempts" type="number" min="1" max="3" step="1">
+        </label>
+      </div>
+      <p class="hint warn">With more than one try, a wrong answer is retried with a different option when Edpuzzle offers “Try again”. Auto mode never clicks “Rewatch”, never skips a question and stops with a message if it cannot find the next button.</p>
+    </section>
+
+    <section class="card">
       <h2>Answers</h2>
       <div class="check">
         <input id="autoSolve" type="checkbox">
@@ -95,7 +134,7 @@
         <input id="autoClickChoice" type="checkbox">
         <label for="autoClickChoice">Also click the suggested option in the page</label>
       </div>
-      <p class="hint warn">Clicking selects an answer inside Edpuzzle. It still never presses Submit / Continue / Finish, but Edpuzzle may record the attempt once you press those yourself. Leave this off if you want to pick every answer by hand.</p>
+      <p class="hint warn">Clicking selects an answer inside Edpuzzle without pressing Submit. With auto mode on this is handled automatically, so the switch is ignored.</p>
 
       <div class="grid three">
         <label class="field">

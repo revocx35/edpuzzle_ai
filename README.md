@@ -6,7 +6,9 @@ Anthropic API) for the answer — using frames sampled from the video just befor
 each question as evidence. It also unlocks the playback speed.
 
 It highlights the suggested choice in Edpuzzle and shows the answer in a floating
-panel. **It never presses Submit, Continue or Finish.** You review and submit.
+panel. By default it never presses Submit, Continue or Finish — you review and
+submit. Turn on **auto mode** and it answers, submits, continues and finishes the
+assignment on its own.
 
 > Personal study tool. Using it to complete graded work may violate your school's
 > honour code and Edpuzzle's terms. Speed changes and answer patterns are visible
@@ -27,9 +29,15 @@ panel. **It never presses Submit, Continue or Finish.** You review and submit.
   When Edpuzzle renders the current question card with CSS-module class names,
   the extension locates it by the question text and outlines the matching
   choice elements by their text.
-- **Never submits** — only outlines the suggested option and prints the answer in
-  the panel. Optional click-the-choice is off by default and still never presses
-  Submit/Continue/Finish.
+- **Auto mode (opt-in)** — answers, selects the option, presses Submit, reads the
+  verdict, presses Continue and finishes the assignment, hands-free. Off by
+  default; each step (submit, advance, finish, typing free-response answers) has
+  its own switch. It only clicks buttons inside the question card that it
+  classified as Submit / Continue / Try again / Finish — never “Rewatch”, never a
+  nav link — and it stops with a message rather than guessing.
+- **Manual by default** — with auto mode off it only outlines the suggested option
+  and prints the answer in the panel. The optional click-the-choice switch is also
+  off by default.
 - **Playback speed** — 0.25×–16× slider + presets. A MAIN-world hook in every
   frame (including the `youtubeeducation.com` embed Edpuzzle uses) overrides
   `playbackRate` so the player cannot reset it, and the chosen speed is stored so
@@ -41,10 +49,11 @@ panel. **It never presses Submit, Continue or Finish.** You review and submit.
 
 ## What it does not do
 
-- It does not submit answers or finish the assignment.
+- Without auto mode it does not submit answers or finish the assignment.
 - It does not bypass Edpuzzle's anti-cheat, watch-time tracking or captcha.
-- It is not a guarantee of correct answers — the model can be wrong. Keep the
-  panel open and sanity-check low-confidence answers.
+- It is not a guarantee of correct answers — the model can be wrong. In manual
+  mode, sanity-check low-confidence answers; in auto mode a wrong answer is simply
+  submitted (and retried once if you allow more than one try).
 - It does not work on every Edpuzzle skin. The overlay detection is heuristic.
 
 ## Requirements
@@ -111,14 +120,41 @@ gateway in front of whatever model you want and point the base URL at it.
    automatically (if enabled), and the suggested option gets a purple outline and
    an **AI PICK** badge.
 4. Read the panel. Answer in Edpuzzle yourself, then press Edpuzzle's own
-   Submit/Continue. The extension does not do it.
+   Submit/Continue. Or skip to **Auto mode** below.
 
-Panel controls: speed slider and presets, **Solve now** (re-run for the current
-question), **Copy** (copy the suggested answer text), the **Quiz** list (all
-questions with timestamps), gear (settings), dash (collapse), × (hide to bubble).
+Panel controls: speed slider and presets, the **Auto mode** switch, **Solve now**
+(re-run for the current question), **Copy** (copy the suggested answer text), the
+**Quiz** list (all questions with timestamps), gear (settings), dash (collapse),
+× (hide to bubble).
 
 Keyboard: `Alt+Shift+↑/→` faster, `Alt+Shift+↓/←` slower, `Alt+Shift+0` reset to
 1×, `Alt+Shift+S` solve now, `Alt+Shift+H` show/hide panel.
+
+## Auto mode
+
+Turn it on from the panel switch, the toolbar popup, or Settings → Auto mode.
+While it runs, the switch line shows progress (`On · 3/12 answered · 3 submitted`).
+
+For each question it: selects the option (or types the answer into a free-response
+box), waits for Edpuzzle to enable Submit, presses it once, reads the verdict, then
+presses Continue / Next question. After the last question (or when the video ends)
+it presses Finish once.
+
+What it deliberately does not do:
+
+- It never clicks “Rewatch”, a sidebar link or anything outside the question card.
+- It never submits twice for the same question, and it stops after a bounded
+  number of actions per question.
+- If it cannot find the expected button it stops on that question and says why in
+  the panel — it does not guess.
+- With “Tries per question” > 1 it uses Edpuzzle's own “Try again” and picks a
+  different option, up to that limit.
+- Pressing Finish needs the run to be over: every question loaded from Edpuzzle is
+  answered, or the video ended.
+
+Settings: master switch, plus individual switches for Submit, Continue, Finish and
+free-response typing, a delay before Submit (default 600 ms) and the number of
+tries (default 1).
 
 ## How it works
 
@@ -182,15 +218,17 @@ Full details: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ```bash
 npm install
-npm test            # 23 tests: unit, DOM integration, speed hook, HTTP transport
+npm test            # 34 tests: unit, DOM integration, auto mode, speed hook, HTTP transport
 npm run lint:addon  # web-ext lint (0 errors/warnings)
-npm run build       # dist/edpuzzle_ai-1.0.3.zip
+npm run build       # dist/edpuzzle_ai-1.1.0.zip
 npm run check       # syntax + manifest wiring + secret scan
 ```
 
 The DOM test (`test/dom.test.mjs`) loads the real content scripts into jsdom with
 a fake Edpuzzle overlay and a mocked API, and asserts that a question is detected,
-solved, matched and outlined — and that nothing is ever clicked.
+solved, matched and outlined — and that nothing is ever clicked with auto mode off.
+`test/auto.test.mjs` drives the auto-mode state machine: select, wait for Submit to
+enable, submit once, read the verdict, continue, and press Finish exactly once.
 
 ## Layout
 
@@ -201,6 +239,7 @@ src/
   settings.js        defaults + storage helpers
   shared.js          pure logic: text, options, quiz normalization, prompt, JSON
   scrape.js          overlay detection + highlighting
+  auto.js            auto mode: submit / continue / finish state machine
   frames.js          canvas ring buffer, captions, screenshot fallback
   speed.js           playback rate control
   panel.js           shadow-DOM UI

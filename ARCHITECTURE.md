@@ -3,14 +3,19 @@
 ## Goal and hard rules
 
 Solve Edpuzzle questions with a user-supplied vision model, using the video as
-context, and never submit anything on the user's behalf.
+context. Submitting and finishing are a separate, opt-in auto mode (off by
+default).
 
-Hard rules enforced by code review and tests:
+## Hard rules enforced by code review and tests
 
-1. No code path clicks Submit, Continue, Finish or any button whose label matches
-   those actions.
+1. **Auto mode is opt-in.** With `autoMode` off, no code path clicks Submit,
+   Continue, Finish or any button whose label matches those actions. With it on,
+   `auto.js` may click only buttons whose whole label classifies as submit,
+   advance, retry or finish, located inside the detected question card or at most
+   a few ancestors above it.
 2. The optional "click the choice" feature may only dispatch a click on an answer
-   option element, and only when `autoClickChoice` is explicitly enabled.
+   option element, and only when `autoClickChoice` is explicitly enabled (auto mode
+   overrides it and does its own clicking).
 3. The API key never enters the page's JS world or the content-script message
    payloads used by the page hook.
 4. No remote code, no telemetry, no third-party network calls except the
@@ -23,7 +28,8 @@ Hard rules enforced by code review and tests:
 | `src/background.js` | extension (event page) | Settings, provider transport, message router, iframe relay, page-hook injection, screenshot capture |
 | `src/pagehook.js` | page MAIN world | Reads `window.__EDPUZZLE_DATA__`, calls Edpuzzle's same-origin API with the student session, posts the quiz JSON back |
 | `src/content/main.js` | content (isolated) | Boot, quiz load, detection loop, solve pipeline, keyboard shortcuts |
-| `src/content/scrape.js` | content | Structural overlay detection, option matching, outline/badge highlighting |
+| `src/content/scrape.js` | content | Structural overlay detection, option matching, outline/badge highlighting, action-button lookup for auto mode |
+| `src/content/auto.js` | content | Auto-mode state machine: select → submit → feedback → advance → finish |
 | `src/content/frames.js` | content | Frame ring buffer, text-track captions, screenshot fallback |
 | `src/content/speed.js` | content | `playbackRate` control with rate re-assertion |
 | `src/content/panel.js` | content | Shadow-DOM UI |
@@ -134,6 +140,56 @@ panel.showAnswer(answer)
   used as canonical and DOM elements are re-matched by text so highlights land on
   the right buttons even if the overlay duplicates labels.
 
+## Auto mode
+
+`auto.js` is a small state machine per question, driven by a 450 ms tick that is
+alive only while `settings.autoMode` is true.
+
+```
+main.js applyAnswer() ──offer({signature,text,options,answer,card})──► auto.js
+                                                                      │
+   answer ── click model option(s) ──► submit ── click Submit (once) ─┤
+                                     │                               │
+                                     └── wait ◄──────────────────────┘
+                                          ├─ "correct"  ─► click Continue / Next question
+                                          ├─ "incorrect" ─► Try again (if autoAttempts > 1) → answer
+                                          └─ no button  ─► give up with a message
+```
+
+Guards, all tested:
+
+- **Label-only targeting.** `shared.js` classifies a button by its *whole*
+  normalized label: submit (`submit`, `submit answer`, `check`, `check answer`,
+  `save`), advance (`continue`, `next`, `next question`, `keep watching`, `got it`),
+  retry (`try again`, `retry`) and finish (`finish`, `submit assignment`, `turn
+  in`, `see results`, …). "Rewatch", "Next video", "Skip" and anything longer than
+  40 characters never match.
+- **Scope.** `scrape.findAction(card, kind)` searches the card, then at most three
+  ancestors (eight for the post-submit feedback screen), and returns the nearest
+  enabled match. Buttons outside that scope — nav bars, sidebars, our own panel —
+  are unreachable.
+- **Disabled Submit.** A click on the option only enables Submit after React
+  re-renders. The `submit` phase waits until the button is enabled rather than
+  clicking a dead control.
+- **Selection detection.** `scrape.isSelected` looks at `aria-checked` /
+  `aria-selected` / `aria-pressed` / `data-state`, a nested `input.checked`, and
+  Edpuzzle's own class tokens. Tokens beginning with `epai-` are ignored: our own
+  `epai-picked` highlight used to look like a selection and made auto mode skip
+  the click.
+- **Once per question.** A submitted signature is remembered (`done`), so a
+  re-render cannot trigger a second Submit. Each question is capped at 24 actions
+  and each phase reports why it stopped instead of looping.
+- **Finish needs the run to be over.** `canFinish` in `main.js` returns true only
+  when every question loaded from the API has been handled, or the video ended,
+  and `finishIfReady` additionally refuses while `scrape.detect()` still sees a
+  question card. No quiz data means no Finish click.
+- **Free response.** `scrape.setTextValue` writes through the native value setter
+  and dispatches `input`/`change`, which is what React listens to; then the same
+  submit path runs.
+
+Progress is reported to the panel through `onEvent` (`{message, level, stats}`) and
+the switch line shows `On · n/total answered · m submitted`.
+
 ## Provider transport
 
 `background.js` builds one of two payloads:
@@ -194,6 +250,8 @@ way (`get-frames` with a request id), so no background round-trip is involved.
 | Model returns non-JSON | One clear error in the status line with a truncated raw reply |
 | Tab reloaded mid-request | `sendMessage` throws; message tells the user to reload |
 | SPA navigation | 1.5 s URL watcher resets quiz/cache and re-fetches |
+| Auto mode cannot find Submit/Continue | Stops on that question, panel says why; nothing is guessed |
+| Auto mode off | Selects nothing, submits nothing (asserted by tests) |
 | Fullscreen | Panel is reparented into `document.fullscreenElement` |
 
 ## Testing
@@ -202,7 +260,11 @@ way (`get-frames` with a request id), so no background round-trip is involved.
   coercion, quiz normalization, VTT/captions, prompt).
 - `test/dom.test.mjs` — real content scripts in jsdom against a fake overlay;
   asserts detection, one model call, frame attachment, panel rendering, outline,
-  zero clicks on choices/Submit, and speed application.
+  zero clicks on choices/Submit with auto mode off, and speed application. The last
+  case turns auto mode on and asserts the order select → submit.
+- `test/auto.test.mjs` — label classification, retry choice, and the auto-mode
+  state machine: no clicks when off, select → submit once → Continue, free-response
+  typing, Finish pressed exactly once and only when the run is over.
 - `test/background.test.mjs` — real background script against a local HTTP server;
   asserts request shape for both providers, auth headers, and error mapping.
 - `npm run lint:addon` — `web-ext lint` must report 0 errors, 0 warnings.

@@ -77,6 +77,19 @@
       background: #fff; border: 3px solid #8b5cf6; box-shadow: 0 1px 5px rgba(0,0,0,.4); cursor: grab;
     }
     .presets { display: flex; gap: 4px; flex-wrap: wrap; }
+    .toggle {
+      appearance: none; border: 0; padding: 0; cursor: pointer; flex: 0 0 auto;
+      width: 38px; height: 21px; border-radius: 999px; background: rgba(255,255,255,.15);
+      position: relative; transition: background .15s ease;
+    }
+    .toggle .knob {
+      position: absolute; top: 3px; left: 3px; width: 15px; height: 15px; border-radius: 50%;
+      background: #fff; transition: transform .15s ease; display: block;
+    }
+    .toggle[aria-checked="true"] { background: linear-gradient(135deg,#7c5cff,#22d3ee); }
+    .toggle[aria-checked="true"] .knob { transform: translateX(17px); }
+    .autoline { font-size: 11px; color: #8f96ad; line-height: 1.4; }
+    .autoline.on { color: #6ee7b7; }
     .preset {
       appearance: none; border: 1px solid rgba(255,255,255,.10); background: rgba(255,255,255,.04);
       color: #c9cee0; font: 600 11px/1 ui-sans-serif, system-ui, sans-serif;
@@ -233,6 +246,14 @@
           <div class="presets"></div>
         </div>
 
+        <div class="section">
+          <div class="row">
+            <span class="label">Auto mode</span>
+            <button class="toggle" data-act="auto" type="button" role="switch" aria-checked="false" aria-label="Auto mode"><span class="knob"></span></button>
+          </div>
+          <div class="autoline">Off. Answers are suggested; nothing is submitted.</div>
+        </div>
+
         <div class="section qbox">
           <div class="qhead">
             <span class="tag">Question</span>
@@ -255,7 +276,7 @@
         </div>
 
         <div class="status"><span class="dot"></span><span class="stext">Ready.</span></div>
-        <div class="foot">Speed and answer suggestions only. The extension never clicks Submit, Continue or Finish.</div>
+        <div class="foot">Answers and speed are always local. Submit is pressed only in auto mode, which is off by default.</div>
       </div>
     `;
 
@@ -309,10 +330,12 @@
       copy: wrap.querySelector('[data-act="copy"]'),
       quizBtn: wrap.querySelector('[data-act="quiz"]'),
       quizList: wrap.querySelector(".qlist"),
+      autoToggle: wrap.querySelector('[data-act="auto"]'),
+      autoLine: wrap.querySelector(".autoline"),
       body: wrap.querySelector(".body")
     };
 
-    const handlers = { onSolve: null, onRate: null, onSettings: null, onHide: null, onQuiz: null };
+    const handlers = { onSolve: null, onRate: null, onSettings: null, onHide: null, onQuiz: null, onAuto: null };
     let currentAnswerText = "";
     let quiz = null;
     let dragging = null;
@@ -355,6 +378,10 @@
       if (!btn) return;
       const act = btn.getAttribute("data-act");
       if (act === "settings" && handlers.onSettings) handlers.onSettings();
+      if (act === "auto") {
+        const next = btn.getAttribute && btn.getAttribute("aria-checked") !== "true";
+        if (handlers.onAuto) handlers.onAuto(next);
+      }
       if (act === "collapse") {
         wrap.classList.toggle("collapsed");
         btn.textContent = wrap.classList.contains("collapsed") ? "+" : "–";
@@ -511,6 +538,15 @@
 
     function setRate(rate) { paintRate(rate); }
 
+    function setAuto(on, line) {
+      const active = !!on;
+      el.autoToggle.setAttribute("aria-checked", active ? "true" : "false");
+      el.autoLine.textContent = line || (active
+        ? "On. Selects, submits and continues through the assignment."
+        : "Off. Answers are suggested; nothing is submitted.");
+      el.autoLine.className = "autoline" + (active ? " on" : "");
+    }
+
     async function restorePosition() {
       try {
         const stored = await browser.storage.local.get("uiPosition");
@@ -552,6 +588,7 @@
       showAnswer: showAnswer,
       setQuiz: setQuiz,
       setRate: setRate,
+      setAuto: setAuto,
       show: show,
       hide: hide,
       toggle: function () {

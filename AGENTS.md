@@ -4,11 +4,15 @@ Guidance for AI coding agents (and humans) changing this repo.
 
 ## Non-negotiable product rules
 
-1. **Never submit.** No new code path may click Submit, Continue, Finish, "See
-   results", or anything that completes/saves an answer without the user's own
-   action. The only allowed synthetic click is on an answer option, behind the
-   `autoClickChoice` setting (default off). `test/dom.test.mjs` asserts zero
-   clicks on choices and Submit; keep that test.
+1. **Auto mode is opt-in; the default is "never submit".** With `autoMode` off,
+   no code path may click Submit, Continue, Finish, "See results", or anything
+   that completes/saves an answer without the user's own action. With it on,
+   `src/auto.js` may only click buttons it classified as submit / advance / retry
+   (plus Finish on the completion screen), found inside the detected question card
+   or at most a few ancestors above it. It must never click "Rewatch", a nav link,
+   or anything outside that scope. `test/dom.test.mjs` asserts zero synthetic
+   clicks with auto mode off; `test/auto.test.mjs` asserts the same, the full
+   select→submit→continue path, and that Finish is pressed exactly once. Keep both.
 2. **The API key stays in the background.** Content scripts must never read
    `settings.apiKey`; they send `{type:"llm", system, text, images}` and the
    background attaches credentials. Do not add the key to page-hook messages.
@@ -26,6 +30,11 @@ Guidance for AI coding agents (and humans) changing this repo.
 - `src/panel.js` — shadow DOM; CSS lives in the `CSS` string and is applied via a
   constructable stylesheet (CSP-safe). No inline `<style>` injection into the
   page. No `innerHTML` with interpolated data — build nodes and use `textContent`.
+- `src/auto.js` — the auto-mode state machine (select → submit → feedback →
+  advance → finish). It owns every synthetic Submit/Continue/Finish click. Add
+  states here, not in `main.js`, and read `settings.auto*` before every action.
+  Action labels are classified in `shared.js` (`classifyAction`, `classifyFinish`):
+  keep those anchored and narrow, and never match "Rewatch".
 - `src/main.js` — orchestration only. New behaviour goes in the module that owns
   it, not here.
 - `src/background.js` — transport and relays. Keep responses in the
@@ -38,7 +47,7 @@ Guidance for AI coding agents (and humans) changing this repo.
 
 ```bash
 npm install
-npm test              # unit + jsdom integration + HTTP transport (18 tests)
+npm test              # unit + jsdom integration + auto mode + HTTP transport (34 tests)
 npm run lint:addon    # must stay at 0 errors / 0 warnings / 0 notices
 npm run check         # syntax, manifest wiring, secret/path leak scan
 npm run build         # dist/edpuzzle_ai-<version>.zip

@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Edpuzzle AI Assistant",
   "short_name": "Edpuzzle AI",
-  "version": "1.0.6",
-  "description": "AI answer suggestions built from the video, plus playback speed control. You review and submit; the extension never submits for you.",
+  "version": "1.1.0",
+  "description": "AI answer suggestions built from the video, playback speed control, and an opt-in auto mode that submits answers and finishes the assignment for you. Auto mode is off by default.",
   "browser_specific_settings": {
     "gecko": {
       "id": "edpuzzle-ai@revocx.dev",
@@ -73,6 +73,7 @@
         "src/frames.js",
         "src/speed.js",
         "src/panel.js",
+        "src/auto.js",
         "src/main.js"
       ],
       "run_at": "document_idle",
