@@ -17,7 +17,18 @@
     temperature: 0.2,
 
     autoSolve: true,
-    autoClickChoice: false, // never presses Submit/Continue
+    autoClickChoice: false, // selects the option only; never presses Submit/Continue
+
+    // Auto mode: opt-in, off by default. Answer, submit, advance and finish
+    // without manual input. Every action is a separate switch so a user can
+    // stop at "selected but not submitted".
+    autoMode: false,
+    autoSubmit: true,
+    autoAdvance: true,
+    autoFinish: true,
+    autoFill: true,
+    autoSubmitDelay: 600, // ms between selecting an option and pressing Submit
+    autoAttempts: 1, // tries per question when Edpuzzle offers "Try again"
     frameCount: 3,
     frameSpan: 60, // seconds of video history to sample frames from
     frameWidth: 640,

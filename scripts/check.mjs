@@ -85,10 +85,16 @@ if (pkg.version !== manifest.version) {
   problems.push(`version mismatch: package.json ${pkg.version} vs manifest.json ${manifest.version}`);
 }
 
-// 5. the never-submit guard must stay testable
+// 5. the never-submit guard and the auto-mode opt-in gate must stay testable
 const domTest = fs.readFileSync(path.join(root, "test", "dom.test.mjs"), "utf8");
 if (!/submitClicks/.test(domTest) || !/choiceClicks/.test(domTest)) {
   problems.push("test/dom.test.mjs lost the no-click assertions");
+}
+const autoTestPath = path.join(root, "test", "auto.test.mjs");
+if (!fs.existsSync(autoTestPath)) {
+  problems.push("test/auto.test.mjs is missing");
+} else if (!/auto mode off leaves the page completely alone/.test(fs.readFileSync(autoTestPath, "utf8"))) {
+  problems.push("test/auto.test.mjs lost the autoMode-off no-click test");
 }
 notes.push(`${jsFiles.length} JS files parsed`);
 notes.push(`${refs.size} manifest references resolved`);

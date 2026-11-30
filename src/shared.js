@@ -450,6 +450,65 @@
     return { system: SYSTEM_PROMPT, user: lines.join("\n") };
   }
 
+  /* --------------------------------------------------------------- auto mode */
+
+  /*
+   * Button labels are the only stable thing about Edpuzzle's hashed markup.
+   * Classification is deliberately narrow and anchored: a label must be the
+   * whole text of the button, so "Submit answers for review" in a nav bar or
+   * "Next video" in a sidebar never matches.
+   */
+  const ACTION_SUBMIT_RE = /^(submit|submit answer|submit answers|check|check answer|save|save answer)$/i;
+  const ACTION_ADVANCE_RE = /^(continue|next|next question|next activity|keep watching|resume|got it)$/i;
+  const ACTION_RETRY_RE = /^(try again|retry)$/i;
+  const ACTION_FINISH_RE = /^(finish|finish assignment|finish activity|submit assignment|submit answers|turn in|turn in assignment|hand in|see results|view results)$/i;
+
+  function labelKey(text) {
+    return norm(text).toLowerCase().replace(/[\u2026.!?:]+$/g, "").replace(/\s+/g, " ").trim();
+  }
+
+  /** "submit" | "advance" | "retry" | "" for a button label. */
+  function classifyAction(text) {
+    const t = labelKey(text);
+    if (!t || t.length > 40) return "";
+    if (ACTION_RETRY_RE.test(t)) return "retry";
+    if (ACTION_SUBMIT_RE.test(t)) return "submit";
+    if (ACTION_ADVANCE_RE.test(t)) return "advance";
+    return "";
+  }
+
+  /** "finish" | "" for the assignment-complete screen. */
+  function classifyFinish(text) {
+    const t = labelKey(text);
+    if (!t || t.length > 40) return "";
+    return ACTION_FINISH_RE.test(t) ? "finish" : "";
+  }
+
+  /** "correct" | "incorrect" | "" for a short feedback line. */
+  function classifyFeedback(text) {
+    const t = labelKey(text);
+    if (!t || t.length > 90) return "";
+    if (/^(correct|correct answer|nice work|great job|you got it|that s right|thats right|exactly|well done)\b/.test(t)) return "correct";
+    if (/\b(incorrect|not quite|not right|not correct|try again|that s not|thats not)\b/.test(t)) return "incorrect";
+    return "";
+  }
+
+  /**
+   * Pick the next option to try after Edpuzzle rejected an answer.
+   * `declined` holds indices already submitted, so a retry never repeats one.
+   */
+  function nextChoice(options, declined, answer) {
+    const banned = new Set(Array.isArray(declined) ? declined : []);
+    const fromAnswer = answer && Array.isArray(answer.indices) ? answer.indices : [];
+    for (const i of fromAnswer) {
+      if (!banned.has(i)) return i;
+    }
+    for (let i = 0; i < options.length; i += 1) {
+      if (!banned.has(i)) return i;
+    }
+    return -1;
+  }
+
   /* ------------------------------------------------------------------- misc */
 
   function uid(prefix) {
@@ -483,6 +542,10 @@
   EPAI.questionAt = questionAt;
   EPAI.buildPrompt = buildPrompt;
   EPAI.SYSTEM_PROMPT = SYSTEM_PROMPT;
+  EPAI.classifyAction = classifyAction;
+  EPAI.classifyFinish = classifyFinish;
+  EPAI.classifyFeedback = classifyFeedback;
+  EPAI.nextChoice = nextChoice;
   EPAI.uid = uid;
   EPAI.sameQuestion = sameQuestion;
 })(typeof globalThis !== "undefined" ? globalThis : window);
